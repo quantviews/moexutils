@@ -11,6 +11,8 @@ from __future__ import annotations
 
 from typing import Optional
 import logging
+import ssl
+import sys
 
 import polars as pl
 import requests
@@ -25,6 +27,23 @@ ISS_TIMEOUT = (10, 60)
 _NUMERIC_TYPES = {'double', 'int32', 'int64', 'number', 'float'}
 
 
+class _SystemTrustAdapter(HTTPAdapter):
+    """Use Windows trust for default HTTPS verification, without global SSL patches."""
+
+    def __init__(self, **kwargs):
+        self._system_context = None
+        if sys.platform == "win32":
+            import truststore
+            self._system_context = truststore.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        super().__init__(**kwargs)
+
+    def build_connection_pool_key_attributes(self, request, verify, cert=None):
+        host, pool = super().build_connection_pool_key_attributes(request, verify, cert)
+        if verify is True and self._system_context is not None:
+            pool["ssl_context"] = self._system_context
+        return host, pool
+
+
 class _IssSession(requests.Session):
     """requests.Session с таймаутом по умолчанию и повторами на сетевых сбоях/5xx/429."""
 
@@ -34,7 +53,7 @@ class _IssSession(requests.Session):
         retry = Retry(total=retries, backoff_factor=1.0,
                       status_forcelist=(429, 500, 502, 503, 504),
                       allowed_methods=frozenset(['GET']))
-        adapter = HTTPAdapter(max_retries=retry)
+        adapter = _SystemTrustAdapter(max_retries=retry)
         self.mount('https://', adapter)
         self.mount('http://', adapter)
 
