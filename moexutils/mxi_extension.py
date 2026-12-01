@@ -1,17 +1,43 @@
 """Morning MXI delivery after the original research campaign (Moscow dates)."""
+import argparse
 from datetime import date, timedelta
 from pathlib import Path
 import tempfile
 
 import polars as pl
 
-from moexutils import lake, mxi_monitor as m
+from moexutils import iss, lake, mxi_monitor as m
 
 FIRST, LAST = date(2026, 11, 24), date(2027, 2, 26)
 LIMIT = (LAST-FIRST).days+1
 SOURCES = ['https://www.moex.com/n96571', 'https://www.moex.com/n104687']
 # No independent trade date confirmed for these holidays or for weekends.
 EXCLUDE = m.EXCLUDED | {date(2026, 12, 31), date(2027, 1, 1), date(2027, 1, 7), date(2027, 2, 23)}
+
+
+def get(url, params, folder):
+    """Use system TLS trust without changing the hash-pinned original campaign.
+
+    Keep the observation budget: one request, no retries or redirects.
+    """
+    m.save(folder/'request.json', dict(url=url, params=params,
+        started_at=m.now().isoformat(), retries=0, redirects=False, tls='system'), True)
+    try:
+        with iss._IssSession(timeout=(10, 45), retries=0) as session:
+            response = session.get(url, params=params, allow_redirects=False)
+        received = m.now()
+        (folder/'response.bin').write_bytes(response.content)
+        m.save(folder/'http.json', dict(status=response.status_code, url=response.url,
+            observed_at=received.isoformat(), observed_moscow=received.astimezone(m.MSK).isoformat(),
+            response_sha256=m.sha(folder/'response.bin'), published_at=None,
+            content_type=response.headers.get('Content-Type')), True)
+        if response.status_code != 200:
+            raise ValueError(f'HTTP {response.status_code}')
+        return response, received
+    except Exception as error:
+        m.save(folder/'error.json', dict(error=str(error), observed_at=m.now().isoformat(),
+            absence_proven=False), True)
+        raise
 
 
 def calendar(day):
@@ -35,7 +61,7 @@ def check_calendar(day):
 def positions(folder, day):
     # A single full response keeps warmup independent of the old campaign cache.
     start, end = date(2020, 9, 15), day-timedelta(days=1)
-    resp, received = m.get(m.POSITION_URL, {'from': str(start), 'till': str(end)}, folder)
+    resp, received = get(m.POSITION_URL, {'from': str(start), 'till': str(end)}, folder)
     rows = m.parse_positions(resp.json(), start, end)
     frame = pl.from_dicts(rows).select(m.COLS).with_columns(pl.col('date').str.to_date(),
         pl.col('is_fiz').cast(pl.Int8), pl.col('open_position_long','open_position_short').cast(pl.Int64))
@@ -55,7 +81,7 @@ def build(folder, source, day):
     warm = frame.filter(pl.col('date').is_in(dates[:-2][-126:]))
     if len(dates) < 140 or warm.height != 252 or warm.select(pl.any_horizontal(pl.all().is_null()).any()).item():
         raise ValueError('Incomplete calendar/position warmup')
-    response, received = m.get(m.BOARD_URL, None, folder)
+    response, received = get(m.BOARD_URL, None, folder)
     evidence = m.market_evidence(response.json(), day, received)
     frame.write_parquet(folder/'positions.parquet')
     pl.DataFrame({'date': dates}).write_parquet(folder/'calendar.parquet')
@@ -88,7 +114,7 @@ def tick(root):
             p = Path(tmp)/'probe.parquet'
             pl.DataFrame({'date':dates}).write_parquet(p)
             assert pl.read_parquet(p).height == len(dates)
-            response, _ = m.get('https://iss.moex.com/iss/engines.json', None, Path(tmp))
+            response, _ = get('https://iss.moex.com/iss/engines.json', None, Path(tmp))
             assert 'engines' in response.json()
         m.save(ext/'commissioning.json', dict(checked_at=m.now().isoformat(), snapshot_id=snap,
             calendar_dates=len(dates), iss_status=response.status_code, parquet_write_read=True))
@@ -131,5 +157,37 @@ def tick(root):
         raise RuntimeError(status['reason'])
 
 
+def probe(folder):
+    """Check real transport and inputs without publishing a late delivery."""
+    folder.mkdir(parents=True, exist_ok=False)
+    status = dict(checked_at=m.now().isoformat(), published_ready=False, mode='diagnostic')
+    try:
+        day = m.now().astimezone(m.MSK).date()
+        source, board = folder/'positions', folder/'board'
+        source.mkdir()
+        board.mkdir()
+        status['positions'] = positions(source, day)
+        dates, snap = check_calendar(day)
+        frame = pl.read_parquet(source/'positions.parquet')
+        warm = frame.filter(pl.col('date').is_in(dates[:-2][-126:]))
+        if warm.height != 252 or warm.select(pl.any_horizontal(pl.all().is_null()).any()).item():
+            raise ValueError('Incomplete calendar/position warmup')
+        response, received = get(m.BOARD_URL, None, board)
+        status.update(snapshot_id=snap, warmup_rows=warm.height,
+            market_evidence=m.market_evidence(response.json(), day, received), status='ok')
+    except Exception as error:
+        status.update(status='failed', reason=str(error))
+        raise
+    finally:
+        m.save(folder/'status.json', status, True)
+        m.manifest(folder)
+
+
 if __name__ == '__main__':
-    tick(Path(lake.DATA_ROOT)/'observations/mxi-20261024')
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--probe-dir', type=Path, help='New diagnostic directory; never publishes a delivery')
+    args = parser.parse_args()
+    if args.probe_dir:
+        probe(args.probe_dir)
+    else:
+        tick(Path(lake.DATA_ROOT)/'observations/mxi-20261024')
