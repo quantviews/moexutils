@@ -283,6 +283,50 @@ class TestMarketCap:
         assert out['market_cap'].to_list() == pytest.approx([10000000.0, 10000000.0])
 
 
+@pytest.mark.parametrize('kind', ['price', 'auto'])
+def test_vtbr_consolidation_between_share_snapshots(tmp_path, kind):
+    old = 26_849_669_465_190.0
+    meta = write_metadata(tmp_path / 'vtbr.xlsx', {
+        '21.06.2024': [('VTBR', old)], '20.09.2024': [('VTBR', 5_369_933_893.0)]})
+    quotes = sdf(['2024-07-01', '2024-07-15', '2024-08-01', '2024-09-20'],
+                 [0.01859, 92.95, 98.13, 90.0], 'VTBR')
+    result = stocks.market_cap(quotes, stocks.load_shares(meta),
+        splits_of(tmp_path, [('VTBR', '2024-07-15', 0.0002, kind)]))
+    assert result['shares'].to_list() == pytest.approx([old, old / 5000, old / 5000, 5_369_933_893.0])
+    assert result['market_cap'][0] == pytest.approx(result['market_cap'][1])
+    assert result['market_cap'][2] == pytest.approx(98.13 * 5_369_933_893.038)
+
+
+@pytest.mark.parametrize('restated', [False, True])
+def test_split_between_snapshots_and_new_issuance(tmp_path, restated):
+    meta = write_metadata(tmp_path / 'm.xlsx', {
+        '01.01.2025': [('TEST', 1000)], '01.03.2025': [('TEST', 12000)]})
+    quotes = sdf(['2025-01-15', '2025-02-01', '2025-02-15', '2025-03-01'],
+                 [10 if restated else 100, 10, 10, 10])
+    result = stocks.market_cap(quotes, stocks.load_shares(meta),
+        splits_of(tmp_path, [('TEST', '2025-02-01', 10, 'auto')]))
+    assert result['shares'].to_list() == pytest.approx([10000 if restated else 1000, 10000, 10000, 12000])
+    assert result['market_cap'].to_list() == pytest.approx([100000, 100000, 100000, 120000])
+
+
+def test_first_share_snapshot_after_split_backfills_in_quote_basis(tmp_path):
+    meta = write_metadata(tmp_path / 'm.xlsx', {'01.03.2025': [('TEST', 10000)]})
+    result = stocks.market_cap(sdf(['2025-01-15', '2025-02-01'], [100, 10]),
+        stocks.load_shares(meta), splits_of(tmp_path, [('TEST', '2025-02-01', 10, 'price')]))
+    assert result['shares'].to_list() == pytest.approx([1000, 10000])
+    assert result['market_cap'].to_list() == pytest.approx([100000, 100000])
+
+
+def test_multiple_events_between_share_snapshots(tmp_path):
+    meta = write_metadata(tmp_path / 'm.xlsx', {
+        '01.01.2025': [('TEST', 1000)], '01.04.2025': [('TEST', 5000)]})
+    result = stocks.market_cap(sdf(['2025-01-15', '2025-02-01', '2025-03-01', '2025-04-01'],
+        [100, 10, 20, 20]), stocks.load_shares(meta), splits_of(tmp_path, [
+            ('TEST', '2025-02-01', 10, 'price'), ('TEST', '2025-03-01', 0.5, 'price')]))
+    assert result['shares'].to_list() == pytest.approx([1000, 10000, 5000, 5000])
+    assert result['market_cap'].to_list() == pytest.approx([100000] * 4)
+
+
 # ---------------------------------------------------------------- ключевая ставка
 
 class TestKeyRate:

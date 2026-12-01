@@ -417,9 +417,11 @@ def market_cap(df: pl.DataFrame, shares: Optional[pl.DataFrame] = None,
                splits: Optional[pl.DataFrame] = None) -> pl.DataFrame:
     """
     shares и market_cap = close × shares для одной бумаги. Число акций — срезы
-    Excel: между срезами действует последний, до первого — первый. Срезы до
-    сплита приводятся к пост-событийной базе (kind shares; auto — если ценовой
-    ряд рестейтнут). Нет данных о числе акций — колонки пустые.
+    Excel: между срезами действует последний, до первого — первый. Срезы сначала
+    приводятся к общей пост-событийной базе, затем после asof — к базе цены на
+    дату строки. Поэтому событие между срезами применяется в день события,
+    а следующий срез не получает повторную поправку. kind shares сохраняет
+    прежнюю семантику делителя старых срезов. Нет числа акций — колонки пустые.
     """
     df = df.sort('date')
     ticker = df['ticker'][0]
@@ -430,16 +432,23 @@ def market_cap(df: pl.DataFrame, shares: Optional[pl.DataFrame] = None,
         return df.with_columns(pl.lit(None, pl.Float64).alias('shares'),
                                pl.lit(None, pl.Float64).alias('market_cap'))
     splits = load_splits() if splits is None else splits
-    for row in splits.filter((pl.col('ticker') == ticker) & pl.col('kind').is_in(['shares', 'auto'])).iter_rows(named=True):
+    price_events = []
+    for row in splits.filter(pl.col('ticker') == ticker).sort('date').iter_rows(named=True):
         before = pl.col('date') < row['date']
         if row['kind'] == 'shares':
             known = known.with_columns(pl.when(before).then(pl.col('shares') / row['ratio']).otherwise(pl.col('shares')))
-        elif not price_jump_matches(df['date'].to_list(), df['close'].to_list(), row['date'], row['ratio']):
+        elif row['kind'] in ('price', 'auto'):
             known = known.with_columns(pl.when(before).then(pl.col('shares') * row['ratio']).otherwise(pl.col('shares')))
+            if row['kind'] == 'price' or price_jump_matches(
+                    df['date'].to_list(), df['close'].to_list(), row['date'], row['ratio']):
+                price_events.append(row)
     first = known['shares'][0]
     out = (df.drop([c for c in ('shares', 'market_cap') if c in df.columns])
            .join_asof(known, on='date', strategy='backward')
            .with_columns(pl.col('shares').fill_null(first)))
+    for row in price_events:
+        out = out.with_columns(pl.when(pl.col('date') < row['date'])
+            .then(pl.col('shares') / row['ratio']).otherwise(pl.col('shares')).alias('shares'))
     return out.with_columns((pl.col('close') * pl.col('shares')).alias('market_cap'))
 
 
