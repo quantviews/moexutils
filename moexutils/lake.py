@@ -434,16 +434,37 @@ def ensure_views(replace: bool = False) -> list[str]:
     return done
 
 
+def pin_snapshot(snapshot_id: int, reason: str) -> None:
+    """Protect an existing snapshot from scheduled expiration in this catalog."""
+    if isinstance(snapshot_id, bool) or not isinstance(snapshot_id, int) or snapshot_id < 0 or not reason.strip():
+        raise ValueError('A nonnegative snapshot ID and a reason are required')
+    if snapshot_id not in snapshots()['snapshot_id'].to_list():
+        raise ValueError(f'Snapshot {snapshot_id} does not exist')
+    write('snapshot_pins', pl.DataFrame({'snapshot_id': [snapshot_id], 'reason': [reason]}),
+          key=['snapshot_id'])
+
+
 def maintenance(retention_days: int = SNAPSHOT_RETENTION_DAYS) -> None:
     """
     Обслуживание: слить мелкие файлы ежедневных дозаписей, удалить снимки
-    старше retention_days, файлы, на которые больше не ссылается ни один снимок,
+    старше retention_days (кроме snapshot_pins), файлы, на которые больше не ссылается ни один снимок,
     и файлы-сироты старше того же срока (запись, не зафиксированная в каталоге).
     """
     older = (datetime.now() - timedelta(days=retention_days)).strftime("%Y-%m-%d %H:%M:%S")
     with session() as con:
         con.execute(f"CALL ducklake_merge_adjacent_files('{ALIAS}')")
-        con.execute(f"CALL ducklake_expire_snapshots('{ALIAS}', older_than => TIMESTAMP '{older}')")
+        if 'snapshot_pins' in tables(con):
+            eligible = con.execute(
+                f"SELECT snapshot_id FROM ducklake_snapshots('{ALIAS}') "
+                f"WHERE snapshot_time < TIMESTAMP '{older}' "
+                f"AND snapshot_id NOT IN (SELECT snapshot_id FROM {ALIAS}.snapshot_pins) "
+                f"AND snapshot_id < (SELECT max(snapshot_id) FROM ducklake_snapshots('{ALIAS}'))"
+            ).fetchall()
+            if eligible:
+                con.execute(f"CALL ducklake_expire_snapshots('{ALIAS}', versions => ?::BIGINT[])",
+                            [[int(row[0]) for row in eligible]])
+        else:
+            con.execute(f"CALL ducklake_expire_snapshots('{ALIAS}', older_than => TIMESTAMP '{older}')")
         con.execute(f"CALL ducklake_cleanup_old_files('{ALIAS}', older_than => TIMESTAMP '{older}')")
         # файлы, которых каталог не знает (оборванная запись, отклоненная транзакция)
         con.execute(f"CALL ducklake_delete_orphaned_files('{ALIAS}', older_than => TIMESTAMP '{older}')")

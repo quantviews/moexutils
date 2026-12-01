@@ -188,6 +188,7 @@ lake.views(con=None) -> list[str]
 lake.ensure_views(replace=False) -> list[str]
 lake.ref(table, as_of=None) -> str
 lake.snapshots() -> pl.DataFrame
+lake.pin_snapshot(snapshot_id: int, reason: str) -> None
 lake.connect(read_only=False, retries=5) -> duckdb.DuckDBPyConnection
 lake.session(read_only=False)      # контекстный менеджер: подключение DuckDB с хранилищем `lake`
 lake.maintenance(retention_days=30) -> None
@@ -207,7 +208,8 @@ lake.pg_password(host=PG_HOST, port=PG_PORT, database=PG_DATABASE, user=PG_USER)
 - **`ref`** — ссылка на таблицу для SQL: `lake."stocks"`, с `as_of` — на момент снимка: номер снимка (int) → `AT (VERSION => n)`, момент времени (datetime) или дата (`date` или `'YYYY-MM-DD'` — состояние на конец дня) → `AT (TIMESTAMP => ...)`. Доступны снимки не старше 30 дней.
 - **`snapshots`** — список снимков: `snapshot_id`, `snapshot_time`, `changes`.
 - **`connect` / `session`** — подключение DuckDB с присоединенным хранилищем под именем `lake`; `read_only=True` — для чтения.
-- **`maintenance`** — слияние мелких файлов ежедневных дозаписей, удаление снимков старше `retention_days` (окно для отката), неиспользуемых файлов и файлов-сирот того же возраста (запись, не зафиксированная в каталоге, — например, отклоненная для `moex_reader`); шаг 4.
+- **`pin_snapshot`** — закрепить существующий снимок с объяснением причины в `lake.snapshot_pins`. Защищает от планового удаления в `maintenance`; не защищает от прямых ручных вызовов DuckLake expire. Используется для воспроизводимых поставок и сохранения состояния до исправления.
+- **`maintenance`** — слияние мелких файлов ежедневных дозаписей, удаление снимков старше `retention_days` (кроме `snapshot_pins`), неиспользуемых файлов и файлов-сирот того же возраста (запись, не зафиксированная в каталоге, — например, отклоненная для `moex_reader`); шаг 4. При наличии закреплённых снимков удаляет только явно выбранные версии; их файлы продолжают храниться. Механизм [DuckLake versions](https://ducklake.select/docs/stable/duckdb/maintenance/expire_snapshots).
 - **`init`** — однократная настройка нового хранилища (сжатие zstd).
 - **Тесты и работа без Postgres:** переменная `MOEX_LAKE_CATALOG` задает другой каталог, например файловый `ducklake:C:/tmp/catalog.ducklake` (один процесс-писатель).
 

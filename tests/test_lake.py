@@ -26,6 +26,29 @@ def frame(dates, secids, close, boards=None):
     })
 
 
+def test_pinned_snapshot_survives_expiration_and_cleanup(lake_env, monkeypatch):
+    lake.write('bonds', frame(['2025-06-02'], ['B1'], [100.0]))
+    pinned = int(lake.snapshots()['snapshot_id'].max())
+    lake.write('bonds', frame(['2025-06-02'], ['B1'], [101.0]))
+    unpinned = int(lake.snapshots()['snapshot_id'].max())
+    lake.write('bonds', frame(['2025-06-02'], ['B1'], [102.0]))
+    lake.pin_snapshot(pinned, 'Before correction')
+
+    class FutureDateTime(dt.datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return dt.datetime.now(tz) + dt.timedelta(days=1)
+
+    monkeypatch.setattr(lake, 'datetime', FutureDateTime)
+    lake.maintenance(retention_days=0)
+    assert pinned in lake.snapshots()['snapshot_id'].to_list()
+    assert unpinned not in lake.snapshots()['snapshot_id'].to_list()
+    assert lake.query(f'SELECT CLOSE FROM lake.bonds AT (VERSION => {pinned})')['CLOSE'][0] == 100.0
+    assert lake.query('SELECT CLOSE FROM lake.bonds')['CLOSE'][0] == 102.0
+    with pytest.raises(ValueError, match='does not exist'):
+        lake.pin_snapshot(unpinned, 'Expired snapshot')
+
+
 class TestPgpass:
     def write(self, tmp_path, monkeypatch, text):
         path = tmp_path / 'pgpass.conf'
