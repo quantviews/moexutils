@@ -27,3 +27,8 @@ build/
 
 # Local GPB report exports (keep files outside version control)
 /.pdf-export-gpb/
+
+# Reviewed dividend ex-dates are part of the calculation contract.
+!metadata/
+metadata/*
+!metadata/dividend_ex_dates.csv

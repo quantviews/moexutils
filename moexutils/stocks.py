@@ -46,6 +46,7 @@ SECTORS_FILE = os.path.join(BASE_DIR, "metadata", "sectors.csv")
 EXTERNAL_SPLITS_FILE = os.path.join(BASE_DIR, "..", "dividends", "metadata", "splits.json")
 DIVIDENDS_FOLDER = os.path.join(BASE_DIR, "..", "dividends", "data")
 DIVIDEND_SUPPLEMENTS_FILE = os.path.join(BASE_DIR, "metadata", "dividend_supplements.csv")
+DIVIDEND_EX_DATES_FILE = os.path.join(BASE_DIR, "metadata", "dividend_ex_dates.csv")
 
 SHARES_MARKET = 'stock/markets/shares'
 INDEX_MARKET = 'stock/markets/index'
@@ -333,7 +334,24 @@ def apply_renames(df: pl.DataFrame, renames: Optional[pl.DataFrame] = None) -> p
     return df
 
 
-def ex_dividend_pos(dates: list, record_date) -> int:
+def load_dividend_ex_dates(ticker: str, registry_file: Optional[str] = None) -> dict:
+    """Reviewed exchange ex-dates, independent of gaps in a security's quotes."""
+    path = registry_file or DIVIDEND_EX_DATES_FILE
+    if not os.path.exists(path):
+        return {}
+    frame = (pl.read_csv(path, schema_overrides={'closing_date': pl.String, 'ex_dividend_date': pl.String})
+             .filter(pl.col('ticker') == ticker)
+             .with_columns(pl.col('closing_date').str.to_date('%Y-%m-%d'),
+                           pl.col('ex_dividend_date').str.to_date('%Y-%m-%d')))
+    if frame['closing_date'].is_duplicated().any():
+        raise ValueError(f'{ticker}: duplicate reviewed dividend ex-date')
+    if frame.filter(pl.col('closing_date').is_null() | pl.col('ex_dividend_date').is_null()
+                    | (pl.col('ex_dividend_date') > pl.col('closing_date'))).height:
+        raise ValueError(f'{ticker}: invalid reviewed dividend ex-date')
+    return dict(frame.select('closing_date', 'ex_dividend_date').iter_rows())
+
+
+def ex_dividend_pos(dates: list, record_date, ex_date=None) -> int:
     """
     Позиция экс-дивидендной даты в торговом календаре dates (по возрастанию).
     Купивший в день D попадает в реестр, если расчеты D+k не позже даты закрытия
@@ -341,6 +359,12 @@ def ex_dividend_pos(dates: list, record_date) -> int:
     день перед R, при T+2 — торговый день перед R.
     """
     record_date = _as_date(record_date)
+    if ex_date is not None:
+        ex_date = _as_date(ex_date)
+        if ex_date > record_date:
+            raise ValueError('Dividend ex-date is after record date')
+        return int(np.searchsorted(np.array(dates, dtype='datetime64[D]'),
+                                   np.datetime64(ex_date, 'D'), side='left'))
     k = 1 if record_date >= T1_SETTLEMENT_DATE else 2
     return int(np.searchsorted(np.array(dates, dtype='datetime64[D]'),
                                np.datetime64(record_date, 'D'), side='right')) - k
@@ -378,7 +402,7 @@ def load_dividends(ticker: str, div_folder: Optional[str] = None) -> pl.DataFram
 
 
 def adj_close(df: pl.DataFrame, dividends: Optional[pl.DataFrame] = None,
-              splits: Optional[pl.DataFrame] = None) -> tuple[pl.DataFrame, list]:
+              splits: Optional[pl.DataFrame] = None, *, ex_dates: Optional[dict] = None) -> tuple[pl.DataFrame, list]:
     """
     adj_close одной бумаги — цена, скорректированная на дивиденды и сплиты, в
     текущей (пост-сплитовой) базе. База — сплит-скорректированный close;
@@ -398,10 +422,11 @@ def adj_close(df: pl.DataFrame, dividends: Optional[pl.DataFrame] = None,
     adj = split_close.copy()
     skipped = []
     divs = dividends if dividends is not None else load_dividends(df['ticker'][0])
+    ex_dates = load_dividend_ex_dates(df['ticker'][0]) if ex_dates is None else ex_dates
     for rec, value in reversed(list(zip(divs['closing_date'].to_list(), divs['dividend_value'].to_list()))):
         if rec > dates[-1]:
             continue  # отсечка еще не наступила
-        pos = ex_dividend_pos(dates, rec)
+        pos = ex_dividend_pos(dates, rec, ex_dates.get(rec))
         if pos <= 0:
             continue
         candidates = [value / b for b in (closes[pos - 1], split_close[pos - 1]) if b == b and b > 0]
