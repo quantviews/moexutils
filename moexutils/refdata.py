@@ -37,7 +37,8 @@ def fetch_snapshot(date, session: Optional[requests.Session] = None, max_pages: 
     """Срез параметров всех бумаг на дату (все страницы по 1000); date — колонка Date."""
     session = session or iss.make_session()
     day = dt.date.fromisoformat(str(date)[:10])
-    df = iss.fetch_pages(URL, 'securities', {'date': day.isoformat()}, session, max_pages)
+    from .refdata_pages import fetch
+    df = fetch(day, session, max_pages)
     if df.is_empty():
         return df
     df = df.unique('secid', keep='last', maintain_order=True)
