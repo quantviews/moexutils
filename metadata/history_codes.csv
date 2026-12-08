@@ -1,0 +1,11 @@
+ticker,secid,date,isin,source
+SBER,SBER03,2011-11-21,RU0009029540,https://iss.moex.com/iss/securities/SBER03.json
+SBERP,SBERP03,2011-11-21,RU0009029557,https://iss.moex.com/iss/securities/SBERP03.json
+NVTK,NOTK,2011-11-21,RU000A0DKVS5,https://iss.moex.com/iss/securities/NOTK.json
+MTSS,MTSI,2011-11-21,RU0007775219,https://iss.moex.com/iss/securities/MTSI.json
+TATN,RU14TATN3006,2011-11-21,RU0009033591,https://iss.moex.com/iss/securities/RU14TATN3006.json
+TATNP,RU14TATN3014,2011-11-21,RU0006944147,https://iss.moex.com/iss/securities/RU14TATN3014.json
+AFKS,AFKC,2011-11-21,RU000A0DQZE3,https://iss.moex.com/iss/securities/AFKC.json
+IRAO,IUES,2011-11-21,RU000A0JPNM1,https://iss.moex.com/iss/securities/IUES.json
+OGKB,OGK2,2011-11-21,RU000A0JNG55,https://iss.moex.com/iss/securities/OGK2.json
+EONR,OGK4,2011-11-21,RU000A0JNGA5,https://iss.moex.com/iss/securities/OGK4.json

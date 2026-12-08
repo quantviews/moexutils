@@ -40,6 +40,7 @@ BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 METADATA_FILE = os.path.join(BASE_DIR, "metadata", "stock-index-base.xlsx")
 SPLITS_FILE = os.path.join(BASE_DIR, "metadata", "splits.csv")
 RENAMES_FILE = os.path.join(BASE_DIR, "metadata", "renames.csv")
+HISTORY_CODES_FILE = os.path.join(BASE_DIR, "metadata", "history_codes.csv")
 DELISTED_FILE = os.path.join(BASE_DIR, "metadata", "delisted.csv")
 KEY_RATE_FILE = os.path.join(BASE_DIR, "metadata", "key_rate.csv")
 SECTORS_FILE = os.path.join(BASE_DIR, "metadata", "sectors.csv")
@@ -487,13 +488,44 @@ def enrich(df: pl.DataFrame, div_folder: Optional[str] = None, shares: Optional[
 
 # ---------------------------------------------------------------- ISS
 
+def load_history_codes(registry_file=None) -> pl.DataFrame:
+    """ISS code changes for the same security; prices retain their original units."""
+    frame = pl.read_csv(registry_file or HISTORY_CODES_FILE, try_parse_dates=True)
+    if frame['ticker'].is_duplicated().any() or frame['secid'].is_duplicated().any():
+        raise ValueError('Duplicate historical security code')
+    if frame.select(pl.any_horizontal(pl.all().is_null()).any()).item():
+        raise ValueError('Incomplete historical security code')
+    return frame
+
+
+def stock_history_intervals(ticker, start, end=None):
+    """Nonoverlapping inclusive ISS intervals, excluding the obsolete code at cutover."""
+    start, end = _as_date(start), _as_date(end) if end else dt.date.today()
+    rows = load_history_codes().filter(pl.col('ticker') == ticker)
+    intervals = []
+    if rows.height:
+        row = rows.row(0, named=True)
+        cutoff = _as_date(row['date'])
+        if start < cutoff:
+            intervals.append((row['secid'], start, min(end, cutoff - dt.timedelta(days=1))))
+        start = max(start, cutoff)
+    if start <= end:
+        intervals.append((ticker, start, end))
+    return [(code, a, b) for code, a, b in intervals if a <= b]
+
+
 def fetch_stock(ticker: str, start, end=None, session: Optional[requests.Session] = None) -> pl.DataFrame:
     """
     Дневные данные акции из истории торгов ISS: на дату — строка режима с
     максимальным оборотом (главная доска), close — закрытие основной сессии.
     """
-    raw = iss.security_history(SHARES_MARKET, ticker, start, end, session,
-                               columns=['BOARDID', 'OPEN', 'LOW', 'HIGH', 'CLOSE', 'WAPRICE', 'VOLUME', 'VALUE'])
+    parts = []
+    for code, first, last in stock_history_intervals(ticker, start, end):
+        part = iss.security_history(SHARES_MARKET, code, first, last, session,
+                                   columns=['BOARDID', 'OPEN', 'LOW', 'HIGH', 'CLOSE', 'WAPRICE', 'VOLUME', 'VALUE'])
+        if not part.is_empty():
+            parts.append(part.filter(pl.col('date').is_between(first, last)))
+    raw = pl.concat(parts, how='vertical_relaxed') if parts else pl.DataFrame()
     if raw.is_empty():
         return pl.DataFrame(schema={c: (pl.Date if c == 'date' else pl.Utf8 if c == 'ticker' else pl.Float64)
                                     for c in RAW_COLS})
