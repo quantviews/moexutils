@@ -518,8 +518,8 @@ class TestRenameChainAdjClose:
             sdf(['2025-06-04', '2025-06-05', '2025-06-09'], [1000, 990, 990], 'NEW')])
         full, _ = stocks._recompute(rows, str(store), compute_derived=True)
         adj = dict(zip(full['date'].to_list(), full['adj_close'].to_list()))
-        assert adj[d('2025-06-02')] == pytest.approx(1000 * 0.994 * 0.996)  # обе выплаты, без дубля OLD
-        assert adj[d('2025-06-04')] == pytest.approx(1000 * 0.994 * 0.996)
+        assert adj[d('2025-06-02')] == pytest.approx(990.0)  # sum both payments, exclude OLD duplicate
+        assert adj[d('2025-06-04')] == pytest.approx(990.0)
         assert adj[d('2025-06-09')] == pytest.approx(990.0)
 
 

@@ -423,6 +423,9 @@ def adj_close(df: pl.DataFrame, dividends: Optional[pl.DataFrame] = None,
     adj = split_close.copy()
     skipped = []
     divs = dividends if dividends is not None else load_dividends(df['ticker'][0])
+    # Separate distributions with the same entitlement date are one cash flow.
+    # Multiplying (1-D1/P)*(1-D2/P) introduces a spurious D1*D2/P**2 term.
+    divs = divs.group_by('closing_date').agg(pl.col('dividend_value').sum()).sort('closing_date')
     ex_dates = load_dividend_ex_dates(df['ticker'][0]) if ex_dates is None else ex_dates
     for rec, value in reversed(list(zip(divs['closing_date'].to_list(), divs['dividend_value'].to_list()))):
         if rec > dates[-1]:
