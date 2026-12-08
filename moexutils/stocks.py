@@ -48,6 +48,7 @@ EXTERNAL_SPLITS_FILE = os.path.join(BASE_DIR, "..", "dividends", "metadata", "sp
 DIVIDENDS_FOLDER = os.path.join(BASE_DIR, "..", "dividends", "data")
 DIVIDEND_SUPPLEMENTS_FILE = os.path.join(BASE_DIR, "metadata", "dividend_supplements.csv")
 DIVIDEND_EX_DATES_FILE = os.path.join(BASE_DIR, "metadata", "dividend_ex_dates.csv")
+DIVIDEND_BASIS_FILE = os.path.join(BASE_DIR, "metadata", "dividend_basis.csv")
 
 SHARES_MARKET = 'stock/markets/shares'
 INDEX_MARKET = 'stock/markets/index'
@@ -402,8 +403,20 @@ def load_dividends(ticker: str, div_folder: Optional[str] = None) -> pl.DataFram
             .sort('closing_date'))
 
 
+def load_dividend_basis(ticker):
+    """Explicit unit contract for normalized dividend sources; never infer from yield."""
+    if not os.path.exists(DIVIDEND_BASIS_FILE):
+        return 'legacy'
+    frame = pl.read_csv(DIVIDEND_BASIS_FILE)
+    if frame['ticker'].is_duplicated().any() or not set(frame['basis']) <= {'current','legacy'}:
+        raise ValueError('Invalid dividend basis registry')
+    rows = frame.filter(pl.col('ticker') == ticker)
+    return rows['basis'][0] if rows.height else 'legacy'
+
+
 def adj_close(df: pl.DataFrame, dividends: Optional[pl.DataFrame] = None,
-              splits: Optional[pl.DataFrame] = None, *, ex_dates: Optional[dict] = None) -> tuple[pl.DataFrame, list]:
+              splits: Optional[pl.DataFrame] = None, *, ex_dates: Optional[dict] = None,
+              dividend_basis: Optional[str] = None) -> tuple[pl.DataFrame, list]:
     """
     adj_close одной бумаги — цена, скорректированная на дивиденды и сплиты, в
     текущей (пост-сплитовой) базе. База — сплит-скорректированный close;
@@ -427,13 +440,17 @@ def adj_close(df: pl.DataFrame, dividends: Optional[pl.DataFrame] = None,
     # Multiplying (1-D1/P)*(1-D2/P) introduces a spurious D1*D2/P**2 term.
     divs = divs.group_by('closing_date').agg(pl.col('dividend_value').sum()).sort('closing_date')
     ex_dates = load_dividend_ex_dates(df['ticker'][0]) if ex_dates is None else ex_dates
+    basis = dividend_basis or load_dividend_basis(df['ticker'][0])
+    if basis not in ('current', 'legacy'):
+        raise ValueError('Unknown dividend basis')
     for rec, value in reversed(list(zip(divs['closing_date'].to_list(), divs['dividend_value'].to_list()))):
         if rec > dates[-1]:
             continue  # отсечка еще не наступила
         pos = ex_dividend_pos(dates, rec, ex_dates.get(rec))
         if pos <= 0:
             continue
-        candidates = [value / b for b in (closes[pos - 1], split_close[pos - 1]) if b == b and b > 0]
+        prices = (split_close[pos - 1],) if basis == 'current' else (closes[pos - 1], split_close[pos - 1])
+        candidates = [value / b for b in prices if b == b and b > 0]
         y = next((c for c in candidates if 0 < c < 0.5), None)
         if y is None:
             skipped.append((rec, value))

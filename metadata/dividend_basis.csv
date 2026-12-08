@@ -1,0 +1,7 @@
+ticker,basis,source
+GMKN,current,dividends/metadata/splits.json
+TRNFP,current,dividends/metadata/splits.json
+TRNFPP,current,dividends/metadata/splits.json
+PLZL,current,dividends/metadata/splits.json
+VTBR,current,dividends/metadata/splits.json
+IRAO,current,dividends/metadata/splits.json
