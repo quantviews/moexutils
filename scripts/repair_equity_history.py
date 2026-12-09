@@ -83,7 +83,8 @@ def prepare(report, metadata_root, div_folder):
     old.write_parquet(report/'stocks-before.parquet')
     adjusted.write_parquet(report/'stocks-adjusted-before.parquet')
     read('stocks_adjusted',29889).write_parquet(report/'preserved-29889.parquet')
-    inputs=report/'inputs'; inputs.mkdir()
+    inputs=report/'inputs'
+    inputs.mkdir()
     shutil.copytree(div_folder,inputs/'dividends')
     shutil.copy2(metadata_root/'stock-index-base.xlsx',inputs/'shares.xlsx')
     for name in ['splits.csv','renames.csv','dividend_supplements.csv','dividend_ex_dates.csv','history_codes.csv','dividend_basis.csv']:
@@ -177,7 +178,8 @@ def publish(report):
                 con.unregister('_repair')
             con.execute('COMMIT')
         except BaseException:
-            con.execute('ROLLBACK'); raise
+            con.execute('ROLLBACK')
+            raise
         released=int(con.execute("SELECT max(snapshot_id) FROM ducklake_snapshots('lake')").fetchone()[0])
     (report/'publication.json').write_text(json.dumps({'snapshot_id':released,'verified':False}),encoding='utf-8')
     lake.pin_snapshot(released,'Restored early quotes and combined dividends; FF_Moex')

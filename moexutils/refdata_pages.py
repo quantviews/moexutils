@@ -13,7 +13,6 @@ import logging
 from pathlib import Path
 import uuid
 
-import polars as pl
 from . import iss, lake
 
 URL=f'{iss.ISS_URL}/referencedata/engines/stock/markets/all/securities.json'
@@ -46,7 +45,9 @@ def fetch(day,session,max_pages=100,*,audit_root=None):
     metadata=capture.responses[0]['response']['securities'].get('metadata',{})
 
     def page(item,offset,columns=None,total=None):
-        data=item['response'];block=data['securities'];cursor=data['securities.cursor']
+        data=item['response']
+        block=data['securities']
+        cursor=data['securities.cursor']
         if len(cursor['data'])!=1:
             raise ValueError('Reference Data: invalid reconciliation cursor')
         fields=dict(zip(cursor['columns'],cursor['data'][0]))
@@ -75,7 +76,8 @@ def fetch(day,session,max_pages=100,*,audit_root=None):
     if (capture.responses[-1]['response']['securities']['data'] or
             len(rows)<1000 or total-len(rows)!=REVIEWED_DIFFERENCE):
         raise original_error
-    secid=columns.index('secid');tradedate=columns.index('tradedate')
+    secid=columns.index('secid')
+    tradedate=columns.index('tradedate')
     if any(not row[secid] or row[tradedate]!=str(day) for row in rows):
         raise ValueError('Reference Data: missing identity or wrong effective date')
     if len({row[secid] for row in rows})!=len(rows):

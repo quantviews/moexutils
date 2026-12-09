@@ -14,15 +14,20 @@ class Response:
 class Session:
     def __init__(self,delta=14,change=None,day='2026-11-30'):
         self.rows=[[day,f'S{i:04}',100.] for i in range(1100)]
-        self.delta=delta;self.change=change;self.zero_reads=0
+        self.delta=delta
+        self.change=change
+        self.zero_reads=0
 
     def get(self,url,params):
         start=params['start']
         self.zero_reads+=start==0
         rows=[x.copy() for x in self.rows[start:start+1000]]
-        if self.change=='interior' and start==0:rows=rows[:500]
-        if self.change=='duplicate' and start==0:rows[1][1]=rows[0][1]
-        if self.change=='drift' and self.zero_reads>1 and rows:rows[0][2]=200.
+        if self.change=='interior' and start==0:
+            rows=rows[:500]
+        if self.change=='duplicate' and start==0:
+            rows[1][1]=rows[0][1]
+        if self.change=='drift' and self.zero_reads>1 and rows:
+            rows[0][2]=200.
         total=len(self.rows)+self.delta+(1 if self.change=='total' and start else 0)
         return Response({'securities':{'columns':['tradedate','secid','issuesize'],'data':rows},
             'securities.cursor':{'columns':['INDEX','TOTAL','PAGESIZE'],'data':[[start,total,1000]]}})
@@ -52,7 +57,8 @@ def test_preserves_iss_types_for_entirely_null_fields(tmp_path):
             block=response.data['securities']
             block['columns'].append('tradestatus')
             block['metadata']={'tradestatus':{'type':'string'}}
-            for row in block['data']:row.append(None)
+            for row in block['data']:
+                row.append(None)
             return response
     result=refdata_pages.fetch(date(2026,11,30),WithMetadata(),audit_root=tmp_path)
     assert result.schema['tradestatus']==pl.String

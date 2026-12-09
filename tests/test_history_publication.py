@@ -15,7 +15,8 @@ def test_atomic_history_publication_and_concurrent_writer(tmp_path,monkeypatch,c
     lake.write('stocks',old)
     lake.write('stocks_adjusted',old.with_columns(source_ticker=pl.lit('SBER')))
     baseline=int(lake.snapshots()['snapshot_id'].max())
-    report=tmp_path/'report';report.mkdir()
+    report=tmp_path/'report'
+    report.mkdir()
     for table,stem in [('stocks','stocks'),('stocks_adjusted','stocks-adjusted')]:
         before=lake.query(f'SELECT * FROM lake.{table} ORDER BY ticker,date')
         after=new if table=='stocks' else new.with_columns(source_ticker=pl.lit('SBER'))
