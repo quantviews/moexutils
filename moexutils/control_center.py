@@ -102,7 +102,7 @@ def dependencies(root):
 
 
 def schedules():
-    command = """Get-ScheduledTask | Where-Object { $_.TaskName -match 'MOEX|MXI|Vector|Revalidation' } | ForEach-Object {
+    command = """Get-ScheduledTask | Where-Object { $_.TaskName -match 'MOEX|MXI|Vector|Revalidation|Quantviews Financial Analytics delivery' } | ForEach-Object {
       $i = $_ | Get-ScheduledTaskInfo
       [pscustomobject]@{name=$_.TaskName;state=[string]$_.State;last_attempt=$(if($i.LastRunTime -and $i.LastRunTime.Year -gt 2000){$i.LastRunTime.ToUniversalTime().ToString('o')}else{$null});last_result=$i.LastTaskResult;next_run=$(if($i.NextRunTime){$i.NextRunTime.ToUniversalTime().ToString('o')}else{$null});logon_type=[string]$_.Principal.LogonType}
     } | ConvertTo-Json -Depth 3"""
@@ -136,7 +136,15 @@ def lake_details():
             rows.append(dict(table=table, status='observed', rows=count, first=str(first) if first else None,
                              last=str(last) if last else None, missing_dates=missing))
         pins = con.execute('SELECT snapshot_id FROM lake.snapshot_pins ORDER BY snapshot_id').fetchall() if 'snapshot_pins' in existing else []
+        qc = None
+        if {'update_runs', 'quality_log'} <= existing:
+            run = con.execute(f'SELECT run_id, finished, mode, status FROM lake.update_runs AT (VERSION => {int(snapshot)}) ORDER BY run_id DESC LIMIT 1').fetchone()
+            if run:
+                findings = con.execute(f'SELECT "check", object FROM lake.quality_log AT (VERSION => {int(snapshot)}) WHERE run_id = ? ORDER BY "check", object', [run[0]]).fetchall()
+                qc = dict(checked_at=run[1].replace(tzinfo=MSK).isoformat(), mode=run[2], status=run[3],
+                          findings=[dict(check=r[0], object=r[1]) for r in findings])
         return dict(snapshot_id=int(snapshot), snapshot_at=observed.isoformat(), datasets=rows,
+                    latest_quality=qc,
                     pinned_snapshots=[r[0] for r in pins], gap_basis='Observed IMOEX dates, trailing 30 calendar days; not proof of another market calendar')
 
 
@@ -237,7 +245,8 @@ def collect(inventory_root, finance_root, research_root, data_root, portfolio_ro
             schedules=[], artifacts=[], details={}, errors=[])
         pattern = {'moexutils': 'MOEX ', 'moex-data': 'MOEX data nightly', 'futures-analytics': 'FuturesAnalytics-',
                    'moex-analytics': 'MoexAnalytics-', 'vectorbt': 'MOEX-Revalidation'}.get(name)
-        record['schedules'] = [t for t in tasks if pattern and t['name'].startswith(pattern)]
+        record['schedules'] = [t for t in tasks if (pattern and t['name'].startswith(pattern))
+                               or (name == 'moexutils' and t['name'] == 'Quantviews Financial Analytics delivery')]
         if task_error:
             record['errors'].append(task_error)
         try:
@@ -256,6 +265,18 @@ def collect(inventory_root, finance_root, research_root, data_root, portfolio_ro
                     if lake_info is None:
                         raise ValueError('Lake observation unavailable')
                     record['details']['lake'] = lake_info
+                    record['details']['nightly_quality_findings'] = findings
+                    if lake_info.get('latest_quality'):
+                        findings = sorted({r['check'] for r in lake_info['latest_quality']['findings']})
+                        if lake_info['latest_quality']['status'] == 'error':
+                            findings.append('latest_quality_run_error')
+                        record['quality'] = dict(status='warning' if findings else 'observed', findings=findings)
+                    record['details']['limitations'] = ['Quality is the last persisted check, not a new check on every export. PIKK trading restriction is confirmed only through the reviewed date in metadata; no delisting is inferred.']
+                    record['details']['review_notes'] = []
+                    if 'stock_trading_restricted' in findings:
+                        record['details']['review_notes'].append('Отсутствие цен связано с проверенным ограничением торгов; это не подтверждение делистинга и не пропуск загрузчика. Граница проверки указана в metadata/trading_restrictions.json.')
+                    if 'currency_fixings_stale' not in findings and 'currency_fixings_stale' in record['details']['nightly_quality_findings']:
+                        record['details']['review_notes'].append('Последняя проверка больше не выявляет отставания валютных фиксингов. Предупреждение ночного запуска сохранено в истории.')
                     record['input_version'] = str(lake_info['snapshot_id'])
                     record['last_available_period'] = next((d['last'] for d in lake_info['datasets'] if d['table'] == 'stocks_adjusted'), None)
                     gaps = sorted({d for item in lake_info['datasets'] for d in item.get('missing_dates') or []})
@@ -270,7 +291,9 @@ def collect(inventory_root, finance_root, research_root, data_root, portfolio_ro
                 record['errors'] += ['input_snapshot_unknown', 'run_times_unknown']
                 mismatches = [r['name'] for r in detail['reports'] if r.get('frozen_mismatch')]
                 record['quality'] = dict(status='warning' if mismatches else 'unknown',
-                                        findings=['frozen_parameter_mismatch:' + n for n in mismatches])
+                                        findings=['saved_experiment_parameter_mismatch:' + n for n in mismatches])
+                detail['limitations'].append('Saved standalone reports are experiments, not proof of the latest frozen revalidation. Do not mix their returns with registry results.')
+                detail['review_notes'] = [f'Параметры отдельных сохранённых экспериментов отличаются от frozen: {", ".join(mismatches)}. Их результаты нельзя считать результатами реестра. Последний manifest ревалидации не содержит времени запуска и версии входного снимка.'] if mismatches else []
                 record['state'] = 'degraded'
             elif name == 'futures-analytics':
                 d = mxi_details(data_root, root)
@@ -307,11 +330,18 @@ def collect(inventory_root, finance_root, research_root, data_root, portfolio_ro
                     try:
                         calc = read(path)
                         if isinstance(calc, dict) and 'workspace_id' in calc:
-                            alignment.append(dict(name=path.stem, current_workspace=calc['workspace_id'] == workspace.get('id')))
+                            scope = ('archive' if '.previous' in path.stem or re.search(r'20\d{6}', path.stem)
+                                     else 'research' if path.stem.endswith('-study') or path.stem in ('historical-credit-evidence', 'payment-evidence', 'spread-regime-audit')
+                                     else 'current_calculation')
+                            alignment.append(dict(name=path.stem, scope=scope, current_workspace=calc['workspace_id'] == workspace.get('id')))
                     except (ValueError, OSError):
                         record['errors'].append('unreadable_calculation:' + path.stem)
                 record['details']['calculation_alignment'] = alignment
-                stale = [c['name'] for c in alignment if not c['current_workspace']]
+                stale = [c['name'] for c in alignment if not c['current_workspace'] and c['scope'] == 'current_calculation']
+                d['limitations'].append('Archive/research workspace differences are not current-calculation failures. Current replacements and orderbooks from a different workspace require refresh before decisions; aligned return reports do not validate broker-date coverage.')
+                aligned = [c['name'] for c in alignment if c['current_workspace'] and c['scope'] == 'current_calculation']
+                d['review_notes'] = [f'Совпадают с рабочим снимком: {len(aligned)} расчётов. Требуют пересборки: {len(stale)}. Архивы и исследования проверяются отдельно.',
+                    'До пересборки не использовать старые стаканы, замены и годовые прогнозы для новых решений. Совпадение workspace_id не доказывает общую дату брокерских остатков.']
                 record['quality'] = dict(status='warning' if stale else 'unknown',
                                         findings=['different_workspace:' + n for n in stale])
                 record['state'] = 'degraded' if record['errors'] or stale else record['state']
