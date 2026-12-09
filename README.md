@@ -198,6 +198,8 @@ F:\moex-data/                # данные (MOEX_DATA_ROOT), вне git и об
 
 ## Тесты
 
+Интеграция с Quantviews Control Center: [эксплуатационный экспорт и Prefect](docs/control-center.md).
+
 ```bash
 ruff check .
 pytest -q
