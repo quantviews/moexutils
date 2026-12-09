@@ -181,7 +181,8 @@ def _sql_str(value: str) -> str:
     return "'" + str(value).replace("'", "''") + "'"
 
 
-def connect(read_only: bool = False, retries: int = 5) -> duckdb.DuckDBPyConnection:
+def connect(read_only: bool = False, retries: int = 5,
+            initialize_if_missing: bool = True) -> duckdb.DuckDBPyConnection:
     """
     Новое подключение DuckDB с присоединенным хранилищем под именем `lake`.
     read_only=True — для чтения (ноутбуки, отчеты). При занятом каталоге
@@ -209,6 +210,8 @@ def connect(read_only: bool = False, retries: int = 5) -> duckdb.DuckDBPyConnect
                 try:
                     con.execute(attach + ", READ_ONLY)")
                 except duckdb.IOException as e:
+                    if not initialize_if_missing:
+                        raise
                     # каталога еще нет (новое хранилище): открыть на запись один раз —
                     # DuckLake его создаст; дальше чтение идет как обычно
                     if "does not exist" not in str(e) and "not initialized" not in str(e):
@@ -228,9 +231,9 @@ def connect(read_only: bool = False, retries: int = 5) -> duckdb.DuckDBPyConnect
 
 
 @contextmanager
-def session(read_only: bool = False):
+def session(read_only: bool = False, *, initialize_if_missing: bool = True):
     """Подключение на время блока with; закрывается при выходе."""
-    con = connect(read_only=read_only)
+    con = connect(read_only=read_only, initialize_if_missing=initialize_if_missing)
     try:
         yield con
     finally:

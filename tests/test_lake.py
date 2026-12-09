@@ -26,6 +26,13 @@ def frame(dates, secids, close, boards=None):
     })
 
 
+def test_strict_read_only_does_not_initialize_missing_catalog(lake_env):
+    import duckdb
+    with pytest.raises(duckdb.Error):
+        lake.connect(read_only=True, initialize_if_missing=False, retries=1)
+    assert not (lake_env / 'catalog.ducklake').exists()
+
+
 def test_pinned_snapshot_survives_expiration_and_cleanup(lake_env, monkeypatch):
     lake.write('bonds', frame(['2025-06-02'], ['B1'], [100.0]))
     pinned = int(lake.snapshots()['snapshot_id'].max())
