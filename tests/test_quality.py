@@ -12,6 +12,17 @@ from moexutils import quality
 from moexutils import stocks
 
 
+def test_future_record_does_not_hide_unrelated_gap(tmp_path, monkeypatch):
+    dates = bdays('2026-12-01', 9)
+    frame = stock('TEST', dates, [100] * 8 + [94])
+    rec = dt.date(2026, 12, 13)
+    monkeypatch.setattr(stocks, 'load_dividends', lambda *_: pl.DataFrame({'closing_date': [rec]}))
+    monkeypatch.setattr(stocks, 'load_dividend_ex_dates', lambda _: {})
+    assert quality.find_dividend_gap_candidates(frame, tmp_path, market_returns={}).height == 1
+    monkeypatch.setattr(stocks, 'load_dividend_ex_dates', lambda _: {rec: dates[-1]})
+    assert quality.find_dividend_gap_candidates(frame, tmp_path, market_returns={}).is_empty()
+
+
 def bdays(start, n):
     out, day = [], dt.date.fromisoformat(start)
     while len(out) < n:

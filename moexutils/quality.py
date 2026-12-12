@@ -91,8 +91,11 @@ def find_dividend_gap_candidates(df: pl.DataFrame, div_folder: Optional[str] = N
 
     # Объясненные даты: экс-даты дивидендов из CSV и даты сплитов из реестра
     explained = []
+    ex_dates = stocks.load_dividend_ex_dates(ticker)
     for rec in stocks.load_dividends(ticker, div_folder)['closing_date'].to_list():
-        pos = stocks.ex_dividend_pos(dates, rec)
+        if ex_dates.get(rec, rec) > dates[-1]:
+            continue
+        pos = stocks.ex_dividend_pos(dates, rec, ex_dates.get(rec))
         explained.append(dates[pos] if 0 <= pos < len(dates) else rec)
     explained += splits.filter(pl.col('ticker') == ticker)['date'].to_list()
 
