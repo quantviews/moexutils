@@ -45,6 +45,21 @@ def test_registry_read_never_executes_code(tmp_path):
     assert result['revalidation_manifest'] is None
 
 
+def test_strategy_cards_publish_only_registry_metadata(tmp_path):
+    assert cc.strategy_cards(tmp_path) is None
+    (tmp_path/'configs').mkdir()
+    path = tmp_path/'configs/strategy-cards.json'
+    card = dict(id='sample', status='watch', title='Research', variants={'path': 'private'})
+    doc = dict(version=1, edition='2026-10-29', cards=[card])
+    path.write_text(json.dumps(doc))
+    assert cc.strategy_cards(tmp_path) == dict(edition=doc['edition'], cards=[
+        dict(id='sample', status='watch', title='Research')])
+    doc['cards'].append(card)
+    path.write_text(json.dumps(doc))
+    with pytest.raises(ValueError):
+        cc.strategy_cards(tmp_path)
+
+
 def test_unknown_inventory_ids_fail_before_collecting(tmp_path):
     (tmp_path/'projects.yaml').write_text('[]')
     (tmp_path/'datasets.yaml').write_text('[]')

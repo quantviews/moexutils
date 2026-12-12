@@ -156,10 +156,10 @@ def vector_details(root):
         if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Name) or node.func.id != 'StrategySpec':
             continue
         row = {}
-        for key, arg in zip(('name', 'category', 'status', 'family'), node.args):
+        for key, arg in zip(('name', 'category', 'status', 'family', 'hypothesis'), node.args):
             row[key] = ast.literal_eval(arg)
         for kw in node.keywords:
-            if kw.arg in ('name', 'status', 'category', 'family', 'frozen_params', 'accepted', 'supersedes'):
+            if kw.arg in ('name', 'status', 'category', 'family', 'hypothesis', 'frozen_params', 'accepted', 'supersedes'):
                 row[kw.arg] = ast.literal_eval(kw.value)
         strategies.append(row)
     files = sorted((root/'outputs/snapshots').glob('*/manifest.json'))
@@ -174,6 +174,19 @@ def vector_details(root):
                 revalidation=latest, revalidation_manifest=artifact(files[-1], root) if files else None,
                 reports=reports, limitations=['Historical snapshot ID and run timestamps absent from revalidation manifest',
                 'Close-based execution; no point-in-time index membership proof; no parameter changes made'])
+
+
+def strategy_cards(root):
+    path = root / 'configs/strategy-cards.json'
+    if not path.is_file():
+        return None
+    doc = read(path)
+    if doc['version'] != 1:
+        raise ValueError('Unknown strategy card version')
+    cards = [{key: card[key] for key in ('id', 'title', 'status')} for card in doc['cards']]
+    if len({card['id'] for card in cards}) != len(cards):
+        raise ValueError('Duplicate strategy card')
+    return dict(edition=doc['edition'], cards=cards)
 
 
 def mxi_details(data_root, futures_root):
@@ -296,8 +309,12 @@ def collect(inventory_root, finance_root, research_root, data_root, portfolio_ro
                 detail['review_notes'] = [f'Параметры отдельных сохранённых экспериментов отличаются от frozen: {", ".join(mismatches)}. Их результаты нельзя считать результатами реестра. Последний manifest ревалидации не содержит времени запуска и версии входного снимка.'] if mismatches else []
                 record['state'] = 'degraded'
             elif name == 'futures-analytics':
+                try:
+                    record['details']['strategy_cards'] = strategy_cards(root)
+                except (OSError, ValueError, KeyError, TypeError):
+                    record['errors'].append('strategy_cards_unavailable')
                 d = mxi_details(data_root, root)
-                record['details'] = d
+                record['details'].update(d)
                 record['input_version'] = sha(data_root/'reports/mxi-forward-input/latest.json')
                 record['last_available_period'] = d['input_session']
                 record['last_attempt'] = dict(started_at=d['signal']['recorded_at'], finished_at=None,
@@ -314,6 +331,8 @@ def collect(inventory_root, finance_root, research_root, data_root, portfolio_ro
             elif name == 'moex-analytics':
                 d = portfolio_details(portfolio_root)
                 record['details'] = d
+                d['research_notebooks'] = [name for name in ('momentum-strategy', 'arima-analysis')
+                                           if (root / 'marimo' / (name + '.py')).is_file()]
                 record['last_available_period'] = d['source_as_of_min'][:10] if d['source_as_of_min'] else None
                 attempt = dict(started_at=d['started_at'], finished_at=d['completed_at'], status=d['state'], exit_code=None)
                 record['last_attempt'] = attempt
