@@ -1,0 +1,17 @@
+[Unit]
+Description=MOEX isolated PostgreSQL 17 catalog
+StartLimitIntervalSec=0
+
+[Service]
+Environment=LD_LIBRARY_PATH=%h/moex-trial/pg/usr/lib/x86_64-linux-gnu
+ExecStart=%h/moex-trial/pg/usr/lib/postgresql/17/bin/postgres -D %h/moex-trial/cluster
+Restart=on-failure
+RestartSec=10
+KillSignal=SIGINT
+KillMode=mixed
+TimeoutStopSec=120
+UMask=0077
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=default.target
