@@ -1,0 +1,23 @@
+[Unit]
+Description=Quantviews Prefect API and UI (loopback only)
+After=network.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/prefect-finance
+Environment=PREFECT_HOME=%h/prefect-finance/state
+Environment=PREFECT_SERVER_ANALYTICS_ENABLED=false
+Environment=PREFECT_SERVER_UI_API_URL=/api
+Environment=PREFECT_SERVER_API_HOST=127.0.0.1
+Environment=PREFECT_SERVER_API_PORT=4200
+Environment=PYTHONNOUSERSITE=1
+ExecStart=%h/prefect-finance/runtime/bin/python -m prefect server start --host 127.0.0.1 --port 4200
+Restart=on-failure
+RestartSec=10
+TimeoutStopSec=45
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=default.target
