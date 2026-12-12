@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import logging
 import os
+from pathlib import Path
 import time
 from contextlib import contextmanager
 from datetime import date, datetime, time as dtime, timedelta
@@ -32,6 +33,13 @@ logger = logging.getLogger("moexutils")
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DATA_ROOT = os.environ.get("MOEX_DATA_ROOT") or BASE_DIR
 LAKE_DATA_PATH = os.path.join(DATA_ROOT, "lake")
+_READER = os.environ.get("MOEX_READ_REPLICA")
+if _READER:
+    from moexutils.topton import current
+    _READER_ROOT = Path(_READER).resolve(strict=True)
+    _READER_CATALOG, REPLICA_INFO = current(_READER_ROOT)
+    if not REPLICA_INFO.get('logical'):
+        raise RuntimeError('Unverified reader. Run python -m moexutils.topton first')
 
 PG_HOST = os.environ.get("MOEX_PG_HOST", "localhost")
 PG_PORT = int(os.environ.get("MOEX_PG_PORT", "5432"))
@@ -191,12 +199,19 @@ def connect(read_only: bool = False, retries: int = 5,
     global _extensions_installed
     catalog = os.environ.get("MOEX_LAKE_CATALOG")
     data_path = LAKE_DATA_PATH.replace("\\", "/").rstrip("/") + "/"
+    if _READER:
+        # Pin the catalog for this process. Never initialize or fall back to PostgreSQL.
+        catalog = 'ducklake:' + _READER_CATALOG.as_posix()
+        data_path = (_READER_ROOT/'lake').as_posix() + '/'
+        read_only = True
+        initialize_if_missing = False
     last_error = None
     for attempt in range(retries):
         con = duckdb.connect()
         try:
             if not _extensions_installed:
-                con.execute("INSTALL ducklake; INSTALL postgres")
+                if not _READER:
+                    con.execute("INSTALL ducklake; INSTALL postgres")
                 _extensions_installed = True
             con.execute("LOAD ducklake")
             if not catalog:
