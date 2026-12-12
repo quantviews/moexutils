@@ -423,7 +423,7 @@ def adj_close(df: pl.DataFrame, dividends: Optional[pl.DataFrame] = None,
     дивидендный фактор 1 − D / P по последнему закрытию с дивидендом (до экс-даты),
     P — сырая цена или сплит-скорректированная (для рестейтнутых дивидендов,
     как у ВТБ): берется первая с доходностью в (0, 50%). Объявленные дивиденды с
-    отсечкой позже последней даты данных историю не корректируют.
+    будущим реестром учитываются только с подтверждённой экс-даты.
 
     Returns: (df с колонкой adj_close, список отброшенных дивидендов [(date, value)]).
     """
@@ -444,7 +444,7 @@ def adj_close(df: pl.DataFrame, dividends: Optional[pl.DataFrame] = None,
     if basis not in ('current', 'legacy'):
         raise ValueError('Unknown dividend basis')
     for rec, value in reversed(list(zip(divs['closing_date'].to_list(), divs['dividend_value'].to_list()))):
-        if rec > dates[-1]:
+        if ex_dates.get(rec, rec) > dates[-1]:
             continue  # отсечка еще не наступила
         pos = ex_dividend_pos(dates, rec, ex_dates.get(rec))
         if pos <= 0:
