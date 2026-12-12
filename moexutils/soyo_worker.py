@@ -15,14 +15,44 @@ NAME = 'moex-export/windows-manual'
 
 
 def supervise():
+    # Task Scheduler can terminate only the parent. Keep the kernel handle until
+    # process exit so a stopped task never leaves a second worker or SSH listener.
+    import win32job
+    from uuid import uuid4
+    job = win32job.CreateJobObject(None, str(uuid4()))
+    limits = win32job.QueryInformationJobObject(job, win32job.JobObjectExtendedLimitInformation)
+    limits['BasicLimitInformation']['LimitFlags'] |= win32job.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+    win32job.SetInformationJobObject(job, win32job.JobObjectExtendedLimitInformation, limits)
+    win32job.AssignProcessToJobObject(job, -1)
+    job.Detach()
+    delay = 5
+    while True:
+        started = time.monotonic()
+        try:
+            run_connected()
+        except (OSError, RuntimeError) as exc:
+            if time.monotonic() - started >= 180:
+                delay = 5
+            with (BASE/'worker.log').open('a', encoding='utf-8') as log:
+                print(time.strftime('%Y-%m-%d %H:%M:%S'), type(exc).__name__, exc,
+                      f'reconnecting in {delay}s', file=log)
+            time.sleep(delay)
+            delay = min(60, delay * 2)
+
+
+def run_connected():
     with (BASE/'worker.log').open('ab') as log:
         tunnel = subprocess.Popen([
-            'ssh', '-N', '-T', '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes',
+            str(Path(os.environ['SystemRoot'])/'System32/OpenSSH/ssh.exe'),
+            '-N', '-T', '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes',
             '-o', 'ExitOnForwardFailure=yes', '-o', 'ServerAliveInterval=20',
             '-o', 'ServerAliveCountMax=3', '-o', 'ConnectTimeout=10',
             '-L', '127.0.0.1:14201:127.0.0.1:4200', 'soyo'],
             stdout=log, stderr=log)
         try:
+            print_line = f'{time.strftime("%Y-%m-%d %H:%M:%S")} SSH pid={tunnel.pid}\n'
+            log.write(print_line.encode())
+            log.flush()
             local = build_opener(ProxyHandler({}))
             for _ in range(30):
                 time.sleep(0.5)

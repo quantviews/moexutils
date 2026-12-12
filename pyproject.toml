@@ -29,7 +29,7 @@ notebooks = ["marimo", "plotly"]
 dev = ["pytest", "ruff"]
 reference = ["holidays>=0.102"]
 control-center = ["jsonschema>=4.21,<5", "packaging>=23"]
-orchestration = ["prefect>=3.7,<4", "jsonschema>=4.21,<5", "packaging>=23"]
+orchestration = ["prefect>=3.7,<4", "jsonschema>=4.21,<5", "packaging>=23", "pywin32>=306; sys_platform == 'win32'"]
 
 [tool.setuptools]
 packages = ["moexutils"]
