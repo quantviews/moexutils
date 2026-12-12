@@ -5,7 +5,7 @@ from pathlib import Path
 import subprocess
 
 BASE = Path.home()/'moex-trial'
-FOLDERS = {'moex_trial': 'pg36163', 'moex_run36163': 'run36163'}
+FOLDERS = {'moex_trial': 'pg36163', 'moex_run36163': 'run36163', 'moex_restore36163': 'run36163'}
 OLD = 'F:/moex-data/lake/'
 
 
