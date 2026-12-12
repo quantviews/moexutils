@@ -58,3 +58,35 @@ systemctl --user enable --now quantviews-prefect
 `systemctl --user disable --now quantviews-prefect`, убрать конфигурацию
 источника и при необходимости вернуть предыдущий релиз портала под install.lock.
 Состояние и историю сохранить. Сервер не создаёт расписаний финансовых расчётов.
+
+## Windows Worker
+
+Пул `moex-windows` обслуживает один process worker `moex-windows-01`.
+У задачи Windows `Quantviews Prefect Windows Worker` нет триггеров.
+Она запускается вручную в интерактивной сессии с обычными правами и выполняет
+`H:/conda/envs/py312/pythonw.exe -X utf8 -m moexutils.soyo_worker worker`
+из корня moexutils. Для подключения служит отдельный SSH-туннель
+с 127.0.0.1:14201 на 127.0.0.1:4200 на SOYO. Для этого нужны работающий
+SSH-профиль soyo и подтверждённый ключ хоста. Пул предназначен для доверенных
+заданий владельца, поскольку они выполняются с доступом пользователя Windows.
+
+После выхода из Windows, перезагрузки или разрыва туннеля проверьте состояние
+в Pipeline Runs. Если задача остановлена, запустите её из PowerShell.
+
+```powershell
+Start-ScheduledTask -TaskName 'Quantviews Prefect Windows Worker'
+```
+
+Дождавшись ONLINE, из корня проекта отправьте один запуск без расписания.
+
+```powershell
+H:/conda/envs/py312/python.exe -X utf8 -m moexutils.soyo_worker submit
+```
+
+Команда выведет ID. Выпуск с SHA-256 и журнал сохраняются в
+`F:/moex-data/reports/control-center/windows-worker/runs/<ID>`.
+Журнал самого Worker расположен в `windows-worker/worker.log`.
+Штатная доставка на SOYO работает независимо. Этот запуск проверяет сбор
+эксплуатационной сводки и сохраняет её локально, без повторной публикации.
+Для остановки после завершения активных запусков используйте
+`Stop-ScheduledTask -TaskName 'Quantviews Prefect Windows Worker'`.
