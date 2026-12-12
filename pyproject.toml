@@ -14,7 +14,7 @@ dependencies = [
     "truststore>=0.10; sys_platform == 'win32'",
     "tzdata",
     # Keep Arrow on the tested NumPy 1.x-compatible release line.
-    "pyarrow>=19,<20",
+    "pyarrow>=19,<22,!=20.*",
     "openpyxl",
     "lxml",
     "numpy>=1.26,<2",
