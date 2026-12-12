@@ -1,5 +1,7 @@
 # Prefect на SOYO
 
+[Ежедневные проверки](../../docs/operations.md) · [Испытательный узел TOPTON](../topton/README.md)
+
 С 12.12.2026 пользовательская служба `quantviews-prefect.service` обслуживает
 локальный API и UI на 127.0.0.1:4200. У пользователя SOYO включён Linger.
 Для одного серверного процесса используется SQLite в

@@ -32,16 +32,12 @@ assert len(rows) == 6
 `python3 ~/control-center/current/refresh.py --only financial_analytics`.
 Это разовое чтение, не изменение расписания.
 
-Проверенный локальный consumer содержит `financial.py`, совпадающую схему,
-подключения в `adapters.py` и `refresh.py`, раздел Financial Analytics в `web/app.js`.
-При последующей проверке 09.12.2026 серверный release `release.J6miNQDo` уже содержал
-адаптер. Реальная доставка через `python -m moexutils.control_center_delivery`
-проверена: HTTP 200 и шесть принятых записей. Расписание доставки устанавливается
-отдельным `scripts/register_control_center_delivery.ps1` с S4U; успешная ручная
-доставка сама по себе не подтверждает регистрацию задачи Windows.
+## Штатная доставка с 12 декабря 2026 года
 
-Обновление 11.12.2026: существующая задача переведена на S4U и успешно выполнена
-в 11:07:10 МСК (exit 0). Она запускает `scripts/publish_financial_control_center.py`
-каждый час в :26:35. Квитанция находится в `delivery-receipt.json`; серверная
-приёмка шести записей с тем же SHA подтверждена отдельно. Повторно устанавливать
-задачу или заменять её расписанием :47 не требуется.
+Prefect на SOYO поручает Windows Worker почасовую доставку через
+`financial-delivery/hourly`. Задача Windows `Quantviews Financial Analytics delivery`
+отключена. Не регистрируйте её параллельно с Prefect.
+
+Сверяйте `run_id` и время приёмки шести проектов в `prefect-acceptance.json`.
+Квитанция `delivery-receipt.json` подтверждает передачу файлов.
+[Проверки и диагностика](../../docs/operations.md) · [Порядок отката](../../deploy/soyo/README.md)

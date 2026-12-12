@@ -178,6 +178,28 @@ stocks.REGISTRIES                                        # {'ref_splits': load_s
 
 ## Хранилище DuckLake (`lake`)
 
+### Профиль TOPTON для чтения
+
+В новом процессе задайте путь до импорта пакета. Для предварительного
+создания копии используйте [инструкцию синхронизации](operations.md).
+
+```python
+import os
+os.environ["MOEX_READ_REPLICA"] = r"F:\moex-topton-reader"
+from moexutils import lake
+
+print(lake.REPLICA_INFO["source"], lake.REPLICA_INFO["version"])
+print(lake.query("SELECT max(date) AS last_trade FROM lake.bonds"))
+```
+
+Этот профиль имеет приоритет над `MOEX_LAKE_CATALOG` и настройками PostgreSQL
+для `lake.connect()`. Все подключения к базе `lake` открываются только для
+чтения. При ошибке открытия автоматического перехода к рабочей базе нет.
+Путь к каталогу фиксируется при импорте. Для смены версии перезапустите
+процесс. Профиль не перенаправляет остальные файлы под `MOEX_DATA_ROOT`.
+
+### Методы
+
 ```python
 lake.query(sql, params=None) -> pl.DataFrame
 lake.write(table, df, key=None, retries=5, delete=None) -> int
