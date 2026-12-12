@@ -172,7 +172,7 @@ def vector_details(root):
                             artifact=artifact(path, root)))
     return dict(strategies=strategies, registry_sha256=sha(source),
                 revalidation=latest, revalidation_manifest=artifact(files[-1], root) if files else None,
-                reports=reports, limitations=['Historical snapshot ID and run timestamps absent from revalidation manifest',
+                reports=reports, limitations=[
                 'Close-based execution; no point-in-time index membership proof; no parameter changes made'])
 
 
@@ -187,6 +187,28 @@ def strategy_cards(root):
     if len({card['id'] for card in cards}) != len(cards):
         raise ValueError('Duplicate strategy card')
     return dict(edition=doc['edition'], cards=cards)
+
+
+def decision_version(root, event):
+    """Follow the recorded decision, including its frozen inputs, even after latest.json advances."""
+    digest = event.get('decision_sha256')
+    if not digest:
+        return None
+    path = (root/'decisions'/Path(event['decision']).name).resolve()
+    if path.parent != (root/'decisions').resolve() or sha(path) != digest:
+        raise ValueError('MXI decision checksum mismatch')
+    decision = read(path)
+    version = decision['input_pointer_sha256']
+    if not re.fullmatch('[a-f0-9]{64}', version):
+        raise ValueError('Invalid MXI pointer digest')
+    for kind in ('positions', 'calendar', 'tradable'):
+        expected = decision['source_files'][kind]['sha256']
+        if (not re.fullmatch('[a-f0-9]{64}', expected)
+                or expected != decision['input_metadata'][kind]['sha256']
+                or sha(root/'inputs'/(expected+'.parquet')) != expected):
+            raise ValueError('MXI frozen input checksum mismatch')
+    return dict(session=decision['session_date'], decision_sha256=digest, input_version=version,
+                available_at=decision['input_metadata']['available_at'])
 
 
 def mxi_details(data_root, futures_root):
@@ -213,7 +235,8 @@ def mxi_details(data_root, futures_root):
         if not d.get('published_ready'):
             blocked.append(dict(session_date=d.get('session_date'), reason=d.get('reason'),
                                 confirmed_session=d.get('session_date') in calendar_dates))
-    return dict(input_session=pointer['session_date'], available_at=pointer['available_at'],
+    recorded = decision_version(futures_root/'outputs/mxi-forward-v1', successful[-1]) if successful else None
+    return dict(last_decision=recorded, input_session=pointer['session_date'], available_at=pointer['available_at'],
                 calendar_complete_through=pointer['calendar_complete_through'], checksums=hashes,
                 delivery={k: status.get(k) for k in ('session_date', 'checked_at', 'status', 'published_ready', 'reason')},
                 signal={k: event.get(k) for k in ('recorded_at', 'status', 'orders_sent', 'reason')},
@@ -222,13 +245,17 @@ def mxi_details(data_root, futures_root):
                 blocked_deliveries=blocked, limitations=['Blocked dates include non-sessions; not all are missed trading decisions'])
 
 
-def portfolio_details(root):
+def portfolio_details(root, workspace=None):
     path = root/'workspace/refresh-status.json'
     doc = read(path)
-    workspace = read(root/'workspace/workspace.json')
+    if workspace is None:
+        workspace = read(root/'workspace/workspace.json')
+    market = workspace.get('market') or {}
     files = ('workspace.json', 'position-returns.json', 'portfolio-curve-map.json', 'nav-history.json')
     return dict(state=doc.get('state'), started_at=doc.get('started_at'), completed_at=doc.get('completed_at'),
                 calendar={k: doc.get('calendar', {}).get(k) for k in ('allowed', 'date', 'exchange')},
+                workspace_id=workspace.get('id'), market_snapshot_id=market.get('snapshot_id'),
+                market_as_of=market.get('as_of'),
                 source_as_of_min=workspace.get('as_of_min'), source_as_of_max=workspace.get('as_of_max'),
                 snapshot_skew_hours=workspace.get('snapshot_skew_hours'),
                 source_error_count=len(workspace.get('source_errors') or []),
@@ -299,15 +326,23 @@ def collect(inventory_root, finance_root, research_root, data_root, portfolio_ro
                 detail = vector_details(root)
                 record['details'] = detail
                 record['last_available_period'] = detail['revalidation'].get('data_end')
-                record['input_version'] = None
+                manifest = detail['revalidation']
+                record['input_version'] = manifest.get('input_version')
                 record['artifacts'] = [detail['revalidation_manifest']] if detail['revalidation_manifest'] else []
-                record['errors'] += ['input_snapshot_unknown', 'run_times_unknown']
+                if not record['input_version']:
+                    record['errors'].append('input_snapshot_unknown')
+                if manifest.get('started_at') and manifest.get('calculated_at'):
+                    run = dict(started_at=manifest['started_at'], finished_at=manifest['calculated_at'],
+                               status='returns_calculated', exit_code=None)
+                    record.update(last_attempt=run, last_success=run)
+                else:
+                    record['errors'].append('run_times_unknown')
                 mismatches = [r['name'] for r in detail['reports'] if r.get('frozen_mismatch')]
                 record['quality'] = dict(status='warning' if mismatches else 'unknown',
                                         findings=['saved_experiment_parameter_mismatch:' + n for n in mismatches])
                 detail['limitations'].append('Saved standalone reports are experiments, not proof of the latest frozen revalidation. Do not mix their returns with registry results.')
-                detail['review_notes'] = [f'Параметры отдельных сохранённых экспериментов отличаются от frozen: {", ".join(mismatches)}. Их результаты нельзя считать результатами реестра. Последний manifest ревалидации не содержит времени запуска и версии входного снимка.'] if mismatches else []
-                record['state'] = 'degraded'
+                detail['review_notes'] = [f'Параметры отдельных сохранённых экспериментов отличаются от frozen: {", ".join(mismatches)}. Их результаты нельзя считать результатами реестра.'] if mismatches else []
+                record['state'] = 'degraded' if record['errors'] or mismatches else 'observed'
             elif name == 'futures-analytics':
                 try:
                     record['details']['strategy_cards'] = strategy_cards(root)
@@ -315,8 +350,12 @@ def collect(inventory_root, finance_root, research_root, data_root, portfolio_ro
                     record['errors'].append('strategy_cards_unavailable')
                 d = mxi_details(data_root, root)
                 record['details'].update(d)
-                record['input_version'] = sha(data_root/'reports/mxi-forward-input/latest.json')
-                record['last_available_period'] = d['input_session']
+                decision = d['last_decision']
+                if decision:
+                    record['input_version'] = decision['input_version']
+                    record['last_available_period'] = decision['session']
+                else:
+                    record['errors'].append('decision_version_unknown')
                 record['last_attempt'] = dict(started_at=d['signal']['recorded_at'], finished_at=None,
                                               status=d['signal']['status'], exit_code=None)
                 if d['last_signal_success']:
@@ -329,7 +368,8 @@ def collect(inventory_root, finance_root, research_root, data_root, portfolio_ro
                     or d['signal']['status'] not in ('signal_recorded', 'already_recorded')
                     or not all(d['checksums'].values())) else 'ok'
             elif name == 'moex-analytics':
-                d = portfolio_details(portfolio_root)
+                workspace = read(portfolio_root/'workspace/workspace.json')
+                d = portfolio_details(portfolio_root, workspace)
                 record['details'] = d
                 d['research_notebooks'] = [name for name in ('momentum-strategy', 'arima-analysis')
                                            if (root / 'marimo' / (name + '.py')).is_file()]
@@ -339,9 +379,12 @@ def collect(inventory_root, finance_root, research_root, data_root, portfolio_ro
                 if d['state'] == 'complete':
                     record['last_success'] = attempt
                 record['artifacts'] = d['calculations']
-                record['state'] = 'degraded'  # market input version is not reported
-                record['errors'].append('market_input_version_not_reported')
-                workspace = read(portfolio_root/'workspace/workspace.json')
+                record['state'] = 'observed' if d['state'] == 'complete' else 'degraded'
+                sid = d['market_snapshot_id']
+                if type(sid) is int and sid >= 0 and re.fullmatch('[a-f0-9]{64}', d['workspace_id'] or ''):
+                    record['input_version'] = f"ducklake:{sid}:workspace:{d['workspace_id']}"
+                else:
+                    record['errors'].append('market_input_version_not_reported')
                 alignment = []
                 for path in sorted((portfolio_root/'workspace').glob('*.json')):
                     if path.stat().st_size > 30_000_000:
