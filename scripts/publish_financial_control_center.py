@@ -68,7 +68,7 @@ def release(folder):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--host', default='soyo')
-    parser.add_argument('--output', type=Path, default=Path('F:/moex-data/reports/control-center/financial-analytics'))
+    parser.add_argument('--output', type=Path, default=Path(os.environ.get('MOEX_DATA_ROOT', 'F:/moex-data'))/'reports/control-center/financial-analytics')
     parser.add_argument('--existing', action='store_true', help='Deliver last export without recollection')
     args = parser.parse_args()
     if not re.fullmatch(r'[a-zA-Z0-9][a-zA-Z0-9_.-]*', args.host):
@@ -76,10 +76,14 @@ def main():
     root = Path(__file__).resolve().parents[1]
     args.output.mkdir(parents=True, exist_ok=True)
     # Windows Task Scheduler uses IgnoreNew; the lock also protects manual starts.
-    import msvcrt
     with (args.output/'delivery.lock').open('a+b') as lock:
-        lock.seek(0)
-        msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+        if os.name == 'nt':
+            import msvcrt
+            lock.seek(0)
+            msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         if not args.existing:
             checked([sys.executable, '-m', 'moexutils.control_center', '--output', str(args.output)], cwd=root)
         pointer, ref, payload = release(args.output)

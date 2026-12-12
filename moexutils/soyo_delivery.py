@@ -11,7 +11,7 @@ from prefect.runtime import flow_run
 
 from moexutils.soyo_worker import ROOT
 
-OUTPUT = Path('F:/moex-data/reports/control-center/financial-analytics')
+OUTPUT = Path(os.environ.get('MOEX_DATA_ROOT', 'F:/moex-data'))/'reports/control-center/financial-analytics'
 LEGACY = 'Quantviews Financial Analytics delivery'
 ENTRY = 'moexutils/soyo_delivery.py:deliver'
 VERIFY = """import json,pathlib,subprocess,sys

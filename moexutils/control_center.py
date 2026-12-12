@@ -449,11 +449,12 @@ def publish(doc, destination):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--inventory-root', type=Path, default=Path('F:/Dropbox/marcel/infrastructure/inventory'))
-    parser.add_argument('--finance-root', type=Path, default=Path('F:/Yandex.Disk/FINANCE'))
-    parser.add_argument('--research-root', type=Path, default=Path('F:/Dropbox/marcel/research-program-2027'))
-    parser.add_argument('--data-root', type=Path, default=Path('F:/moex-data'))
-    parser.add_argument('--portfolio-root', type=Path, default=Path('F:/data/rl/portfolio'))
+    for key, legacy in [('inventory', 'F:/Dropbox/marcel/infrastructure/inventory'),
+                        ('finance', 'F:/Yandex.Disk/FINANCE'),
+                        ('research', 'F:/Dropbox/marcel/research-program-2027'),
+                        ('data', 'F:/moex-data'), ('portfolio', 'F:/data/rl/portfolio')]:
+        default = os.environ.get(f'MOEX_{key.upper()}_ROOT') or (legacy if os.name == 'nt' else None)
+        parser.add_argument(f'--{key}-root', type=Path, default=default, required=not default)
     parser.add_argument('--output', type=Path, required=True)
     args = parser.parse_args()
     # lake reads this variable on import, after command-line configuration.

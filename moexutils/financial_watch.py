@@ -11,8 +11,8 @@ import requests
 
 from moexutils.control_center import MSK, log_runs
 
-BASE = Path('F:/moex-data/reports/control-center/financial-analytics')
-ENV = Path('F:/data/rl/portfolio/.env')
+BASE = Path(os.environ.get('MOEX_DATA_ROOT', 'F:/moex-data'))/'reports/control-center/financial-analytics'
+ENV = Path(os.environ.get('MOEX_PORTFOLIO_ROOT', 'F:/data/rl/portfolio'))/'.env'
 LOG = Path(__file__).resolve().parents[1] / 'logs/update.log'
 
 

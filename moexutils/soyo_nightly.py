@@ -31,7 +31,7 @@ def evidence(text):
 @task(persist_result=False)
 def inspect_inputs():
     from moexutils import lake
-    for name in ('scheduled_update.cmd', 'update_data.bat', 'update_data.py',
+    for name in ('update_data.py', 'metadata/stock-index-base.xlsx',
                  'metadata/splits.csv', 'metadata/renames.csv'):
         if not (ROOT / name).stat().st_size:
             raise RuntimeError('Empty nightly input')
