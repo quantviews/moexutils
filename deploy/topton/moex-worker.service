@@ -1,0 +1,23 @@
+[Unit]
+Description=Prefect process worker for MOEX on TOPTON
+Wants=moex-tunnel.service
+After=moex-tunnel.service
+StartLimitIntervalSec=0
+
+[Service]
+WorkingDirectory=%h/moex-trial
+Environment=PREFECT_HOME=%h/moex-trial/worker-state
+Environment=PREFECT_API_URL=http://127.0.0.1:14201/api
+Environment=PREFECT_SERVER_EPHEMERAL_ENABLED=false
+Environment=PREFECT_SERVER_ANALYTICS_ENABLED=false
+Environment=TZ=Europe/Moscow
+Environment=PATH=%h/moex-trial/runtime/bin:/usr/local/bin:/usr/bin:/bin
+ExecStartPre=/usr/bin/curl --max-time 5 -fsS http://127.0.0.1:14201/api/health
+ExecStart=%h/moex-trial/runtime/bin/python -m prefect worker start --type process --pool moex-topton --name moex-topton-01 --limit 1
+Restart=always
+RestartSec=15
+UMask=0077
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=default.target

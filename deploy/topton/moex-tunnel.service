@@ -1,0 +1,12 @@
+[Unit]
+Description=MOEX private Prefect connection to SOYO
+StartLimitIntervalSec=0
+
+[Service]
+ExecStart=/usr/bin/ssh -NT -i %h/moex-trial/ssh/prefect -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=%h/moex-trial/ssh/known_hosts -o ExitOnForwardFailure=yes -o ServerAliveInterval=20 -o ServerAliveCountMax=3 -o ConnectTimeout=10 -L 127.0.0.1:14201:127.0.0.1:4200 marcel@soyo
+Restart=always
+RestartSec=10
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=default.target

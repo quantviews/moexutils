@@ -4,8 +4,37 @@
 
 SOYO обслуживает Prefect и Control Center. Windows пока выполняет рабочие
 задания и хранит основной DuckLake. На TOPTON выделена частная среда
-`~/moex-trial/runtime` для Python 3.12. Рабочие данные, токен бота и
-брокерские отчёты остаются на Windows. Таймеры на TOPTON не установлены.
+`~/moex-trial/runtime` для Python 3.12. На узел перенесена копия данных MOEX.
+Токен бота и брокерские отчёты остаются на Windows. Таймеры на TOPTON не установлены.
+
+## Постоянный исполнитель
+
+На TOPTON включён linger пользователя marcel. Службы moex-tunnel и moex-worker
+зарегистрированы в ~/.config/systemd/user. Туннель слушает только 127.0.0.1:14201
+и ведёт к Prefect на SOYO через Tailscale. Для него создан отдельный ключ
+в ~/moex-trial/ssh. На SOYO разрешены подключения этим ключом с адреса TOPTON
+к 127.0.0.1:4200, выполнение команд запрещено. При смене адреса или ключа
+проверить привязку в authorized_keys и fingerprint хоста через доверенный канал.
+Пул moex-topton, Worker moex-topton-01, лимит в обоих случаях 1.
+На этот пул назначать только проверенные задания, поскольку они выполняются
+с правами пользователя marcel.
+
+Проверка из сеанса TOPTON
+
+```bash
+loginctl show-user marcel -p Linger
+systemctl --user is-enabled moex-tunnel moex-worker moex-postgres
+systemctl --user is-active moex-tunnel moex-worker moex-postgres
+curl -fsS http://127.0.0.1:14201/api/health
+journalctl --user -u moex-worker -u moex-tunnel -n 25
+```
+
+Для проверки из SOYO запустить topton-market-probe/manual. 12 декабря
+до обрыва SSH прошёл запуск 3bd69d2c-29a7-4ec3-a8c1-144834ad4953, после
+автовосстановления прошёл 3b0d273a-736c-4f87-8dfa-1dd6ba7d1bbc.
+Перезагрузку узла не проводили. При остановке дождаться завершения текущего
+запуска, затем остановить moex-worker и moex-tunnel на TOPTON. Не останавливать
+общий сервер Prefect или соседний Windows Worker.
 
 ## Проверка TOPTON
 
