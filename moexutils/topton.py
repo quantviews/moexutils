@@ -12,8 +12,9 @@ import tempfile
 import duckdb
 
 
-def validate(doc):
-    if (doc['schema'] != 2 or not doc['tables'] or doc['database'] != 'moex_run36163' or doc['duckdb'] != duckdb.__version__
+def validate(doc, *, market=False):
+    source = 'moex_market' if market else 'moex_run36163'
+    if (doc['schema'] != 2 or not doc['tables'] or doc['database'] != source or doc['duckdb'] != duckdb.__version__
             or type(doc['version']) is not int or doc['version'] < 1 or not doc['files']):
         raise ValueError('Unexpected source or DuckDB version')
     names = set()
@@ -78,11 +79,13 @@ def current(folder):
     return catalog, pointer
 
 
-def publish(folder, proc):
+def publish(folder, proc, *, market=False):
     doc = json.loads(proc.stdout.readline(32*1024**2))
-    validate(doc)
+    validate(doc, market=market)
     version = doc['version']
     old = current(folder)[1] if (folder/'current.json').exists() else None
+    if old and old.get('source', 'moex_run36163') != doc['database']:
+        raise ValueError('Different source catalog. Use a separate directory')
     if old and old['version'] > version:
         raise ValueError('Older snapshot refused')
     base = folder/'lake'
@@ -137,7 +140,7 @@ def publish(folder, proc):
     return dict(old, downloaded=len(missing), parquet_bytes=sum(doc['files'][i][1] for i in missing))
 
 
-def sync(folder):
+def sync(folder, *, market=False):
     folder = folder.resolve()
     folder.mkdir(mode=0o700, parents=True, exist_ok=True)
     marker = folder/'.topton-reader'
@@ -154,9 +157,11 @@ def sync(folder):
         ssh = ['ssh', '-T', '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes',
                '-o', 'ConnectTimeout=10', '-o', 'ServerAliveInterval=20', '-o', 'ServerAliveCountMax=3',
                'topton', 'cd ~/moex-trial && runtime/bin/python reader_export.py']
+        if market:
+            ssh[-1] = 'cd ~/moex-trial && runtime/bin/python /data/moex/transition/reader_export.py --market'
         with subprocess.Popen(ssh, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as proc:
             try:
-                return publish(folder, proc)
+                return publish(folder, proc, market=market)
             finally:
                 if proc.poll() is None:
                     proc.kill()
@@ -165,4 +170,6 @@ def sync(folder):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('folder', type=Path)
-    print(json.dumps(sync(parser.parse_args().folder), indent=2))
+    parser.add_argument('--market', action='store_true')
+    args = parser.parse_args()
+    print(json.dumps(sync(args.folder, market=args.market), indent=2))

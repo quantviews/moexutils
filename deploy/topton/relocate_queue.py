@@ -31,6 +31,10 @@ def relocate(database):
     env = dict(os.environ, LD_LIBRARY_PATH=str(BASE/'pg/usr/lib/x86_64-linux-gnu'))
     cmd = [str(BASE/'pg/usr/lib/postgresql/17/bin/psql'), '-X', '-w', '-h', str(BASE/'socket'),
            '-p', '55432', '-d', database, '-v', 'ON_ERROR_STOP=1', '-At']
+    relocate_copy(root, cmd, env)
+
+
+def relocate_copy(root, cmd, env):
 
     def query(sql):
         return subprocess.check_output(cmd+['-c', sql], env=env, text=True).splitlines()

@@ -8,8 +8,12 @@ from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import datetime as dt
+import hashlib
+import json
 import logging
 import math
+import os
+from pathlib import Path
 import re
 from urllib.parse import quote
 
@@ -49,9 +53,34 @@ def _block(response, name):
     return iss.to_frame(payload)
 
 
+def capture_series(folder, response):
+    """Keep the exact ISS bytes for cross-host replay, never request credentials."""
+    response.raise_for_status()
+    observed = dt.datetime.now(dt.timezone.utc)
+    folder.mkdir(parents=True, exist_ok=True)
+    payload = response.content
+    digest = hashlib.sha256(payload).hexdigest()
+    path = folder / (digest + '.json')
+    try:
+        with path.open('xb') as f:
+            f.write(payload)
+    except FileExistsError:
+        if path.read_bytes() != payload:
+            raise ValueError('Corrupt ISS series capture')
+    record = dict(observed_at=observed.isoformat(), sha256=digest, url=URL + '.json',
+                  params={'show_expired': 1}, server_date=response.headers.get('Date'))
+    name = observed.strftime('%Y%m%dT%H%M%S%fZ') + '-' + digest + '.receipt'
+    with (folder / name).open('x', encoding='utf8') as f:
+        json.dump(record, f)
+
+
 def fetch_series(session=None) -> pl.DataFrame:
     session = session or iss.make_session()
-    frame = _block(session.get(URL + '.json', params={'show_expired': 1}), 'series')
+    response = session.get(URL + '.json', params={'show_expired': 1})
+    folder = os.environ.get('MOEX_SERIES_CAPTURE')
+    if folder:
+        capture_series(Path(folder), response)
+    frame = _block(response, 'series')
     required = {'name', 'start_date', 'expiration_date', 'asset_code', 'underlying_asset'}
     if frame.is_empty() or not required <= set(frame.columns):
         raise ValueError('ISS: empty or incomplete options series registry')

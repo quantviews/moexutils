@@ -1,0 +1,2 @@
+deploy/topton/*.sh text eol=lf
+deploy/topton/requirements-linux.lock text eol=lf

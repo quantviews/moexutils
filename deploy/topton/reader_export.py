@@ -12,6 +12,8 @@ import duckdb
 HOME = Path.home()/'moex-trial'
 ROOT = HOME/'run36163/data/lake'
 DB = 'moex_run36163'
+SOCKET = HOME/'socket'
+PORT = 55432
 
 
 def inline_columns(db):
@@ -46,7 +48,7 @@ def export(folder, output, commands):
     catalog = folder/'catalog.ducklake'
     with duckdb.connect() as db:
         db.execute("LOAD postgres")
-        db.execute(f"ATTACH 'dbname={DB} host={HOME}/socket port=55432 user=marcel' AS src (TYPE postgres, READ_ONLY)")
+        db.execute(f"ATTACH 'dbname={DB} host={SOCKET} port={PORT} user=marcel' AS src (TYPE postgres, READ_ONLY)")
         db.execute(f"ATTACH '{catalog}' AS dst")
         db.execute('BEGIN')
         replacements = inline_columns(db)
@@ -79,7 +81,7 @@ def export(folder, output, commands):
             raise RuntimeError('Source changed during export')
     with duckdb.connect() as db:
         db.execute("SET threads=4")
-        db.execute(f"ATTACH 'ducklake:postgres:dbname={DB} host={HOME}/socket port=55432 user=marcel' AS lake (READ_ONLY)")
+        db.execute(f"ATTACH 'ducklake:postgres:dbname={DB} host={SOCKET} port={PORT} user=marcel' AS lake (READ_ONLY)")
         expected = fingerprints(db, version)
     files = []
     for name, size, relative in rows:
@@ -106,5 +108,11 @@ def export(folder, output, commands):
 
 
 if __name__ == '__main__':
+    if sys.argv[1:] == ['--market']:
+        ROOT = Path('/data/moex/market/data/lake')
+        SOCKET = Path('/data/moex/market/socket')
+        PORT, DB = 55439, 'moex_market'
+    elif sys.argv[1:]:
+        raise SystemExit('Unexpected arguments')
     with tempfile.TemporaryDirectory(dir=HOME) as temp:
         export(Path(temp), sys.stdout.buffer, sys.stdin.buffer)

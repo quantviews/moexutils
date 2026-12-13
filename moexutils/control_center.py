@@ -7,7 +7,7 @@ import hashlib
 import importlib.metadata as md
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 import re
 import subprocess
 import tempfile
@@ -196,7 +196,7 @@ def decision_version(root, event):
     digest = event.get('decision_sha256')
     if not digest:
         return None
-    path = (root/'decisions'/Path(event['decision']).name).resolve()
+    path = (root/'decisions'/PureWindowsPath(event['decision']).name).resolve()
     if path.parent != (root/'decisions').resolve() or sha(path) != digest:
         raise ValueError('MXI decision checksum mismatch')
     decision = read(path)
@@ -213,14 +213,31 @@ def decision_version(root, event):
                 available_at=decision['input_metadata']['available_at'])
 
 
+def mxi_path(data_root, name):
+    """Resolve copied Windows inputs without modifying the signed pointer."""
+    origin = PureWindowsPath('F:/moex-data')
+    win = PureWindowsPath(name)
+    if win.is_relative_to(origin):
+        relative = win.relative_to(origin)
+        if '..' in relative.parts or any(':' in p for p in relative.parts):
+            raise ValueError('Unsafe MXI path')
+        path = data_root.joinpath(*relative.parts)
+    else:
+        path = Path(name)
+        if not path.is_absolute():
+            raise ValueError('Expected absolute MXI path')
+    path = path.resolve()
+    if not path.is_relative_to(data_root.resolve()):
+        raise ValueError('MXI artifact outside data root')
+    return path
+
+
 def mxi_details(data_root, futures_root):
     folder = data_root/'reports/mxi-forward-input'
     pointer, status = read(folder/'latest.json'), read(folder/'status.json')
     hashes = {}
     for key in ('positions', 'calendar', 'tradable'):
-        path = Path(pointer[key]['path']).resolve()
-        if not path.is_relative_to(data_root.resolve()):
-            raise ValueError('MXI artifact outside data root')
+        path = mxi_path(data_root, pointer[key]['path'])
         hashes[key] = sha(path) == pointer[key]['sha256']
     files = sorted((futures_root/'outputs/mxi-forward-v1/events').glob('*.json'))
     event = read(files[-1]) if files else {}
@@ -231,7 +248,7 @@ def mxi_details(data_root, futures_root):
     deliveries = data_root/'observations/mxi-20261024/deliveries'
     blocked = []
     import polars as pl
-    calendar_dates = set(str(d) for d in pl.read_parquet(pointer['calendar']['path'])['date']) if hashes['calendar'] else set()
+    calendar_dates = set(str(d) for d in pl.read_parquet(mxi_path(data_root, pointer['calendar']['path']))['date']) if hashes['calendar'] else set()
     for path in sorted(deliveries.glob('*/status.json')):
         d = read(path)
         if not d.get('published_ready'):
