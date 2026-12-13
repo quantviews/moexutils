@@ -2,6 +2,8 @@
 
 [Выбор источника и проверка свежести](../../docs/operations.md) · [Prefect на SOYO](../soyo/README.md)
 
+[Проверенная полная копия, результаты двух теневых поставок и передача записи](../../docs/topton-production.md)
+
 ## Постоянный PostgreSQL рабочей копии
 
 На 13.12.2026 основной расчёт остаётся на Windows. TOPTON обслуживает
@@ -33,7 +35,8 @@ python "$MARKET/compare_lake.py" "$OPS/service-check.json"
 Установить moex-market-backup.service и moex-market-backup.timer в
 ~/.config/systemd/user, activate-market-backup.sh вместе с остальными
 скриптами в /data/moex/ops с LF. Выполнить systemctl --user daemon-reload.
-Пока таймер выключен, за доставку отвечает Windows.
+13 декабря запущенная ранее активация завершила восстановление с NAS.
+Таймер копирования moex_market включён. Windows по-прежнему резервирует свою рабочую базу.
 
 Для первого входа использовать отдельную учётную запись с чтением и записью
 в data/backup/moex-data. Конфигурация создаётся однократно. Пароль хранится
