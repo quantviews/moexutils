@@ -28,6 +28,13 @@ if ($RestoreId -or $Target -or $CatalogOnly) {
     return
 }
 if (!$VerifyOnly) {
+    # A validated direct timer owns publication. Keep the existing Windows
+    # trigger as an independent repository check with its recovery key.
+    $owner = ssh -T -o BatchMode=yes -o ConnectTimeout=15 topton 'if systemctl --user is-active --quiet moex-market-backup.timer; then echo direct; else echo relay; fi'
+    if ($LASTEXITCODE -or $owner -notin @('direct','relay')) {throw 'Cannot determine backup owner'}
+    if ($owner -eq 'direct') { $VerifyOnly = $true }
+}
+if (!$VerifyOnly) {
     ssh -T -o BatchMode=yes -o ConnectTimeout=15 topton 'bash /data/moex/ops/market-backup.sh refresh'
     if ($LASTEXITCODE) {throw 'TOPTON snapshot preparation failed'}
     & 'H:\conda\envs\py312\python.exe' -X utf8 -u "$project\deploy\topton\nas_relay.py" $root

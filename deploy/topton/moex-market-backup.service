@@ -1,0 +1,16 @@
+[Unit]
+Description=Encrypted MOEX market snapshot from TOPTON to NAS
+Requires=moex-market-postgres.service
+After=moex-market-postgres.service
+StartLimitIntervalSec=3h
+StartLimitBurst=4
+
+[Service]
+Type=oneshot
+UMask=0077
+NoNewPrivileges=yes
+ExecStartPre=/usr/bin/test -s /data/moex/ops/nas.conf
+ExecStart=/usr/bin/bash /data/moex/ops/market-backup.sh run
+TimeoutStartSec=4h
+Restart=on-failure
+RestartSec=20min

@@ -28,6 +28,44 @@ python "$MARKET/compare_lake.py" "$OPS/service-check.json"
 
 ## Копия TOPTON на NAS
 
+### Прямой доступ с TOPTON
+
+Установить moex-market-backup.service и moex-market-backup.timer в
+~/.config/systemd/user, activate-market-backup.sh вместе с остальными
+скриптами в /data/moex/ops с LF. Выполнить systemctl --user daemon-reload.
+Пока таймер выключен, за доставку отвечает Windows.
+
+Для первого входа использовать отдельную учётную запись с чтением и записью
+в data/backup/moex-data. Конфигурация создаётся однократно. Пароль хранится
+в обратимо скрытом виде в nas.conf с правами 0600. Не передавать его в CLI.
+
+```powershell
+ssh -t topton 'python3 /data/moex/ops/setup_nas.py'
+ssh topton 'systemctl --user status moex-nas-activation --no-pager'
+```
+
+Если разовая активация с --wait уже работает, она ждёт профиль до двух
+часов. Если процесс завершился до входа, после успешного входа выполнить
+`ssh topton 'bash /data/moex/ops/activate-market-backup.sh'`. Не запускать
+два процесса одновременно. Проверка сверяет идентичность репозитория,
+создаёт новый дамп, передаёт изменения, читает все пакеты с NAS и поднимает
+контрольную копию в отдельном каталоге proof.*. Для неё требуется свободное
+место на /data. Только после успешной сверки включается таймер.
+
+```powershell
+ssh topton 'systemctl --user list-timers moex-market-backup.timer'
+ssh topton 'journalctl --user -u moex-nas-activation -u moex-market-backup -n 25 --no-pager'
+```
+
+Таймер запускается вт–сб в 04:00 МСК, пропущенный запуск догоняется.
+Подтверждение доставки хранится в /data/moex/ops/published.json.
+При активном таймере Windows выполняет независимую проверку NAS своим
+ключом. Если требуется вернуть доставку Windows, остановить таймер
+командой `systemctl --user disable --now moex-market-backup.timer`
+на TOPTON и дождаться завершения службы перед передачей.
+
+### Проверка и резервный путь через Windows
+
 Отдельное задание Windows `Quantviews TOPTON NAS backup` запускается
 вт–сб в 04:45 МСК и через 15 минут после входа. Нужно активное подключение
 профиля Windows к NAS, SSH alias topton и доступ к дискам проекта.
@@ -59,10 +97,8 @@ Get-ScheduledTaskInfo -TaskName 'Quantviews TOPTON NAS backup'
 Для проверки восстановления использовать полный ID снимка.
 `ssh topton 'bash /data/moex/ops/market-restore.sh local ID'` создаёт
 отдельный каталог proof.*, поднимает временный PostgreSQL, сверяет
-таблицы и останавливает его. Для режима nas нужен прямой SMB-профиль
-через `ssh -t topton 'python3 /data/moex/ops/setup_nas.py'`.
-Пароль rclone обратимо скрыт в nas.conf с доступом только владельцу.
-Не запускать одновременно две передачи. Прямой таймер на TOPTON отключён.
+таблицы и останавливает его. Для режима nas нужен прямой SMB-профиль.
+Не запускать одновременно две передачи.
 
 Для восстановления при потере TOPTON использовать Windows restic с тем же
 UNC и ключом topton-recovery.dpapi в исходном профиле Windows. Без SSH

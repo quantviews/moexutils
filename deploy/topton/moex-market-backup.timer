@@ -1,0 +1,10 @@
+[Unit]
+Description=Direct TOPTON market backup to NAS after the nightly run
+
+[Timer]
+OnCalendar=Tue..Sat *-*-* 04:00:00 Europe/Moscow
+Persistent=true
+AccuracySec=1min
+
+[Install]
+WantedBy=timers.target

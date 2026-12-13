@@ -63,8 +63,11 @@ PY
 }
 publish() {
     test -s "$RCLONE_CONFIG"
+    test "$(stat -c '%a:%u' "$RCLONE_CONFIG")" = "600:$(id -u)"
+    # Refuse a different repository or an unavailable share before writing.
+    rclone cat "$remote/config" --retries 1 | cmp - "$repo/config"
     sid=$(python -c 'import json,sys; print(json.load(open(sys.argv[1]))["snapshot"])' "$OPS/prepared.json")
-    [[ "$sid" =~ ^[0-9a-f]{8,64}$ ]]
+    [[ "$sid" =~ ^[0-9a-f]{64}$ ]]
     # Only the accepted snapshot is published. Never mirror deletions.
     files=("$repo"/snapshots/"$sid"*)
     test "${#files[@]}" = 1
