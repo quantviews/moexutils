@@ -15,6 +15,8 @@ import tomllib
 
 import duckdb
 
+from moexutils import nas_health
+
 MSK = timezone(timedelta(hours=3))
 PROJECTS = ('moexutils', 'moex-data', 'vectorbt', 'futures-analytics', 'moex-analytics', 'research-program-2027')
 TABLES = ('stocks_adjusted', 'indexes', 'shares', 'indexes_all', 'bonds', 'futures',
@@ -421,6 +423,10 @@ def collect(inventory_root, finance_root, research_root, data_root, portfolio_ro
             record['errors'].append('dependency_requirements_not_satisfied')
             if record['state'] == 'ok':
                 record['state'] = 'degraded'
+        if name == 'moex-data':
+            local = Path(os.environ.get('LOCALAPPDATA') or Path.home()/'AppData/Local')
+            nas_health.attach(record, local/'Quantviews/MoexBackup/latest.json',
+                              tasks, datetime.now(MSK))
         records.append(record)
     return dict(schema_version=1, source_id='financial_analytics', audience='owner', zone_id='zone-personal',
                 generated_at=now(), infrastructure_version=sha(inventory_root/'projects.yaml'), records=records)
