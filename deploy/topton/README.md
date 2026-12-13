@@ -26,6 +26,52 @@ python "$MARKET/compare_lake.py" "$OPS/service-check.json"
 Проверены перезапуск службы и сверка версии 36212. Перезагрузка узла
 остаётся отдельной проверкой. [Парная сверка](../../docs/topton-pair-20261213.md).
 
+## Копия TOPTON на NAS
+
+Отдельное задание Windows `Quantviews TOPTON NAS backup` запускается
+вт–сб в 04:45 МСК и через 15 минут после входа. Нужно активное подключение
+профиля Windows к NAS, SSH alias topton и доступ к дискам проекта.
+При ошибке предусмотрены четыре повторения через 20 минут.
+Прежнее копирование Windows в 02:10 работает независимо.
+
+Файлы market-backup.sh, market-restore.sh и setup_nas.py лежат в
+/data/moex/ops (LF), restic и rclone в tools/usr/bin внутри этого каталога.
+Снимок local-v1 включает pg_dump базы moex_market, контрольную сводку,
+market/data и market/finance. Живой PGDATA, runtime, конфигурацию сервера
+и ключи восстанавливают отдельно. При неизменных версии DuckLake и
+списке файлов с размерами и mtime повторно используется готовый снимок.
+Для изменений только метаданных PostgreSQL выполнить принудительный
+`ssh topton 'bash /data/moex/ops/market-backup.sh prepare'` перед копированием.
+
+Windows переносит зашифрованные объекты в
+`\\192.168.1.40\data\backup\moex-data\topton-v1`, сверяет SHA-256,
+публикует снимок последним и проверяет репозиторий. Удаления не переносятся.
+Очистка старых снимков отключена. Следить за местом на обоих хранилищах.
+Последний успех хранится в `%LOCALAPPDATA%\Quantviews\MoexBackup\topton-latest.json`.
+Регистрация через scripts/register_topton_backup.ps1 только для новой задачи.
+
+```powershell
+Get-ScheduledTaskInfo -TaskName 'Quantviews TOPTON NAS backup'
+./scripts/backup_topton.ps1
+./scripts/backup_topton.ps1 -VerifyOnly -ReadAll
+```
+
+Для проверки восстановления использовать полный ID снимка.
+`ssh topton 'bash /data/moex/ops/market-restore.sh local ID'` создаёт
+отдельный каталог proof.*, поднимает временный PostgreSQL, сверяет
+таблицы и останавливает его. Для режима nas нужен прямой SMB-профиль
+через `ssh -t topton 'python3 /data/moex/ops/setup_nas.py'`.
+Пароль rclone обратимо скрыт в nas.conf с доступом только владельцу.
+Не запускать одновременно две передачи. Прямой таймер на TOPTON отключён.
+
+Для восстановления при потере TOPTON использовать Windows restic с тем же
+UNC и ключом topton-recovery.dpapi в исходном профиле Windows. Без SSH
+выполнить `./scripts/backup_topton.ps1 -ListSnapshots`, затем
+`./scripts/backup_topton.ps1 -RestoreId ID -Target NEW_DIRECTORY`.
+Ключ -CatalogOnly ограничивает восстановление дампом и контрольным отчётом.
+Ключ TOPTON хранится в /data/moex/ops/restic.key. Одновременная потеря
+обоих ключей сделает архив недоступным.
+
 ## Диагностика узла 13 декабря 2026 года
 
 NVMe ShiJi 1TB виден целиком (953,9 ГиБ). Раздел LVM занимает 950,8 ГиБ,
