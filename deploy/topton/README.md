@@ -2,6 +2,30 @@
 
 [Выбор источника и проверка свежести](../../docs/operations.md) · [Prefect на SOYO](../soyo/README.md)
 
+## Постоянный PostgreSQL рабочей копии
+
+На 13.12.2026 основной расчёт остаётся на Windows. TOPTON обслуживает
+отдельную базу moex_market в /data/moex/market/cluster через закрытый
+сокет /data/moex/market/socket на порту 55439 без TCP. Для службы нужен
+linger пользователя, смонтированный том /data, PostgreSQL 17 и runtime из
+~/moex-trial. Сохранить этот каталог до отдельного переноса зависимостей.
+Установить market-env.sh и market-ready.sh с LF в /data/moex/ops,
+moex-market-postgres.service в ~/.config/systemd/user и выполнить на TOPTON
+после штатной остановки временного экземпляра на том же PGDATA
+
+```bash
+systemctl --user daemon-reload
+systemctl --user enable --now moex-market-postgres
+systemctl --user status moex-market-postgres
+loginctl show-user "$USER" -p Linger
+source /data/moex/ops/market-env.sh
+python "$MARKET/compare_lake.py" "$OPS/service-check.json"
+```
+
+Служба перезапускает процесс через 15 секунд и ждёт готовности базы.
+Проверены перезапуск службы и сверка версии 36212. Перезагрузка узла
+остаётся отдельной проверкой. [Парная сверка](../../docs/topton-pair-20261213.md).
+
 ## Диагностика узла 13 декабря 2026 года
 
 NVMe ShiJi 1TB виден целиком (953,9 ГиБ). Раздел LVM занимает 950,8 ГиБ,

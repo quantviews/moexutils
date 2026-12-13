@@ -1,0 +1,21 @@
+[Unit]
+Description=MOEX market PostgreSQL 17 on /data (private Unix socket)
+StartLimitIntervalSec=0
+
+[Service]
+Type=exec
+Environment=LD_LIBRARY_PATH=%h/moex-trial/pg/usr/lib/x86_64-linux-gnu
+ExecStartPre=/usr/bin/findmnt -n --mountpoint /data --source /dev/mapper/ubuntu--vg-data
+ExecStartPre=/usr/bin/test -f /data/moex/market/cluster/PG_VERSION
+ExecStart=%h/moex-trial/pg/usr/lib/postgresql/17/bin/postgres -D /data/moex/market/cluster -c listen_addresses= -c unix_socket_directories=/data/moex/market/socket -c unix_socket_permissions=0700 -p 55439
+ExecStartPost=/usr/bin/bash /data/moex/ops/market-ready.sh
+Restart=always
+RestartSec=15
+KillSignal=SIGINT
+KillMode=mixed
+TimeoutStopSec=150
+UMask=0077
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=default.target

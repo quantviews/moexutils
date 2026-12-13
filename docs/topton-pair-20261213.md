@@ -61,11 +61,12 @@ FORTS по CNYRUBF за 2 и 10 декабря. Значения FORTS сохр�
 Внутри каталога опыта находятся `finance/moexutils`, `finance/dividends`,
 `data`, `cluster`, `dumps`, `update.log`, `before.json`, `after.json`,
 `restored.json` и `audit.json`. Кластеры остановлены штатно после сверки.
-На TOPTON используется runtime из `~/moex-trial`. Команда временно запускает
-изолированный кластер через локальный сокет, читает все таблицы и завершает его.
+После опыта кластер market передан службе moex-market-postgres.
+Для текущей сверки использовать действующий сокет. Не запускать paired_run.py
+check поверх службы. Второй вызов ниже относится к архиву опыта.
 
 ```powershell
-ssh topton 'cd /data/moex/market && ~/moex-trial/runtime/bin/python paired_run.py check'
+ssh topton 'source /data/moex/ops/market-env.sh && python "$MARKET/compare_lake.py" "$OPS/service-check.json"'
 H:/conda/envs/py312/python.exe deploy/topton/paired_compare.py F:/moex-rehearsal/pair-36163-b
 ```
 
