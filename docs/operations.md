@@ -10,6 +10,7 @@
 |---|---|---|
 | Windows | Основная база PostgreSQL и DuckLake в `F:\moex-data`. Задача `MOEX data nightly` запускается вт–сб в 00:30 | `logs/update.log`, таблицы `update_runs` и `quality_log` |
 | Windows | Проверка `Quantviews MOEX health watch` каждые 10 минут, уведомления владельцу при новых проблемах | `watch-status.json` |
+| Windows | [Инкрементальная копия на NAS](nas-incremental.md) вт–сб в 02:10 и при входе пользователя | `%LOCALAPPDATA%\Quantviews\MoexBackup\latest.json` |
 | SOYO | Сервер Prefect и Control Center. Задание `financial-delivery/hourly` в пуле `moex-windows` запускается каждый час в :26:35 | [Financial Analytics](http://soyo.tail51a25f.ts.net:8088/#Financial) и `prefect-acceptance.json` |
 | TOPTON | PostgreSQL, SSH-туннель и Worker `moex-topton-01`. Рабочий ночной таймер сюда пока не перенесён | [Pipeline Runs](http://soyo.tail51a25f.ts.net:8088/#Pipelines), пул `moex-topton` |
 | Windows, профиль TOPTON | Локальная копия только для чтения в `F:\moex-topton-reader`. Синхронизация вручную по SSH | `current.json`, `lake.REPLICA_INFO` |
