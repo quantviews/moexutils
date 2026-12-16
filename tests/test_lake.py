@@ -137,6 +137,32 @@ class TestSnapshotsSyncViews:
         with pytest.raises(TypeError):
             lake.ref('stocks', True)
 
+    def test_decision_cutoff_excludes_next_close_and_late_revision(self, lake_env):
+        def publish(days, prices):
+            lake.write('bonds', frame(days, ['A'] * len(days), prices))
+            with lake.session(read_only=True) as con:
+                stamp = con.execute(
+                    "SELECT epoch_us(max(snapshot_time)) FROM ducklake_snapshots('lake')"
+                ).fetchone()[0]
+            instant = dt.datetime(1970, 1, 1, tzinfo=dt.timezone.utc) + dt.timedelta(microseconds=stamp)
+            return instant.astimezone(dt.timezone(dt.timedelta(hours=3)))
+
+        def observed(cutoff):
+            with lake.session(read_only=True) as con:
+                con.execute("SET TimeZone='UTC'")
+                return con.execute(
+                    f"SELECT CLOSE FROM {lake.ref('bonds', cutoff)} ORDER BY date"
+                ).fetchall()
+
+        first = publish(['2025-01-10'], [100.0])
+        following = publish(['2025-01-13'], [102.0])
+        revised = publish(['2025-01-10'], [101.0])
+        assert first < following < revised
+        assert observed(first) == [(100.0,)]
+        assert observed(first.astimezone(dt.timezone.utc).isoformat()) == [(100.0,)]
+        assert observed(following) == [(100.0,), (102.0,)]
+        assert observed(revised) == [(101.0,), (102.0,)]
+
     def test_read_as_of_version(self, lake_env):
         lake.write('bonds', frame(['2026-01-05'], ['A'], [100.0]))
         v1 = int(lake.snapshots()['snapshot_id'].max())

@@ -21,7 +21,7 @@ import os
 from pathlib import Path
 import time
 from contextlib import contextmanager
-from datetime import date, datetime, time as dtime, timedelta
+from datetime import date, datetime, time as dtime, timedelta, timezone
 from typing import Iterable, Optional, Union
 
 import duckdb
@@ -301,6 +301,10 @@ def ref(table: str, as_of: AsOf = None) -> str:
         as_of = datetime.fromisoformat(as_of) if len(as_of) > 10 else date.fromisoformat(as_of)
     if isinstance(as_of, date) and not isinstance(as_of, datetime):
         as_of = datetime.combine(as_of, dtime(23, 59, 59, 999999))
+    if as_of.utcoffset() is not None:
+        # Keep the instant across database sessions with different time zones.
+        instant = as_of.astimezone(timezone.utc).isoformat(timespec='microseconds')
+        return f"{name} AT (TIMESTAMP => TIMESTAMPTZ '{instant}')"
     return f"{name} AT (TIMESTAMP => TIMESTAMP '{as_of:%Y-%m-%d %H:%M:%S.%f}')"
 
 
