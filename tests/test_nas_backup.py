@@ -1,5 +1,6 @@
 import hashlib
 import json
+import os
 import tarfile
 from pathlib import Path
 
@@ -79,3 +80,45 @@ def test_no_publication_on_failure(offline, monkeypatch, fault):
     generation, = destination.iterdir()
     assert generation.name.endswith('.partial')
     assert not (generation/'SHA256SUMS').exists()
+
+
+def test_unreadable_directory_blocks_publication(offline, monkeypatch):
+    root, destination = offline
+    scan = os.scandir
+
+    def deny_raw(path):
+        if path == str(root / 'raw'):
+            raise PermissionError('unreadable raw')
+        return scan(path)
+
+    monkeypatch.setattr(os, 'scandir', deny_raw)
+    with pytest.raises(PermissionError, match='unreadable raw'):
+        nas_full.write_generation(root, destination)
+    generation, = destination.iterdir()
+    assert generation.name.endswith('.partial')
+    assert not (generation / 'SHA256SUMS').exists()
+
+
+@pytest.mark.parametrize('target', ['raw', 'raw/history'])
+def test_reject_links(offline, target):
+    root, destination = offline
+    try:
+        (root / 'link').symlink_to(root / target, target_is_directory=(root / target).is_dir())
+    except OSError as error:
+        if getattr(error, 'winerror', None) == 1314:
+            pytest.skip('Creating symlinks requires Windows developer mode or privilege')
+        raise
+    with pytest.raises(ValueError, match='Unexpected link'):
+        nas_full.write_generation(root, destination)
+    generation, = destination.iterdir()
+    assert generation.name.endswith('.partial')
+
+
+@pytest.mark.skipif(os.name != 'nt', reason='Windows junction')
+def test_reject_junction(offline):
+    import _winapi
+
+    root, _ = offline
+    _winapi.CreateJunction(str(root / 'raw'), str(root / 'junction'))
+    with pytest.raises(ValueError, match='Unexpected link'):
+        nas_full.inventory(root)

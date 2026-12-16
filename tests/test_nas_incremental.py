@@ -1,5 +1,6 @@
 from datetime import datetime, date
 import json
+import os
 from pathlib import Path
 from unittest.mock import MagicMock
 
@@ -79,3 +80,25 @@ def test_changed_lake_remains_pending(simulated, monkeypatch):
         job.run(home)
     assert 'tag' not in commands
     assert not (home/'latest.json').exists()
+
+
+@pytest.mark.parametrize('fault', ['read', 'change'])
+def test_failed_recheck_preserves_verified_receipt(simulated, monkeypatch, fault):
+    home, commands = simulated
+    receipt = home / 'latest.json'
+    receipt.write_bytes(b'{"snapshot":"previous"}')
+    scan = os.scandir
+
+    def recheck(path):
+        if path == str(job.ROOT) and 'backup' in commands:
+            if fault == 'read':
+                raise PermissionError('unreadable source')
+            (job.ROOT / 'quotes').write_text('changed data')
+        return scan(path)
+
+    monkeypatch.setattr(os, 'scandir', recheck)
+    with pytest.raises(PermissionError if fault == 'read' else RuntimeError,
+                       match='unreadable source' if fault == 'read' else 'Source changed'):
+        job.run(home)
+    assert commands == ['snapshots', 'backup']
+    assert receipt.read_bytes() == b'{"snapshot":"previous"}'

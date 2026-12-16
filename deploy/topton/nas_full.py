@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 import shutil
+import stat
 from pathlib import Path
 import subprocess
 import sys
@@ -29,17 +30,32 @@ class HashWriter:
         return self.stream.tell()
 
 
+def checked_stat(path):
+    info = path.lstat()
+    # Windows junctions are mount-point reparse points, not symbolic links.
+    if stat.S_ISLNK(info.st_mode) or (
+        os.name == 'nt' and info.st_reparse_tag == stat.IO_REPARSE_TAG_MOUNT_POINT
+    ):
+        raise ValueError(f'Unexpected link: {path}')
+    return info
+
+
+def walk_source(root):
+    checked_stat(root)
+    for folder, dirs, names in os.walk(root, topdown=True, onerror=fail, followlinks=False):
+        folder = Path(folder)
+        for name in dirs:
+            checked_stat(folder / name)
+        yield folder, names
+
+
 def inventory(root):
     files = {}
-    for folder, dirs, names in root.walk(on_error=fail):
-        for name in dirs + names:
-            p = folder / name
-            if p.is_symlink() or p.is_junction():
-                raise ValueError(f"Unexpected link: {p}")
+    for folder, names in walk_source(root):
         for name in names:
             p = folder / name
-            stat = p.stat()
-            files[p.relative_to(root).as_posix()] = (stat.st_size, stat.st_mtime_ns)
+            info = checked_stat(p)
+            files[p.relative_to(root).as_posix()] = (info.st_size, info.st_mtime_ns)
     return files
 
 
@@ -93,12 +109,12 @@ def write_generation(root, destination):
             with tarfile.open(fileobj=writer, mode='w') as archive:
                 archive.add(dump, 'catalog.dump')
                 archive.add(expected, 'expected.json')
-                for folder in root.rglob('*'):
-                    if folder.is_dir():
+                for folder, _ in walk_source(root):
+                    if folder != root:
                         archive.add(folder, 'data/' + folder.relative_to(root).as_posix(), recursive=False)
                 for i, key in enumerate(sorted(before)):
                     p = (Path(temp) if key.startswith(control + '/') else root) / key
-                    if not p.is_file() or p.is_symlink() or p.is_junction():
+                    if not stat.S_ISREG(checked_stat(p).st_mode):
                         raise ValueError(f'Unexpected file type: {key}')
                     archive.add(p, 'data/' + key, recursive=False)
                     st = p.stat()
