@@ -11,7 +11,85 @@ import stat
 import subprocess
 
 
-def inventory(root):
+# Include expired versions. A retained historical snapshot can still reference them.
+CATALOG_SQL = """
+WITH files AS (
+    SELECT 'data' AS kind, table_id, path, path_is_relative, file_size_bytes,
+           record_count AS rows, footer_size, file_format AS fmt FROM ducklake_data_file
+    UNION ALL
+    SELECT 'delete', table_id, path, path_is_relative, file_size_bytes,
+           delete_count, footer_size, format FROM ducklake_delete_file
+)
+SELECT json_build_array(kind, s.path || t.path || f.path,
+       s.path_is_relative AND t.path_is_relative AND f.path_is_relative,
+       file_size_bytes, rows, footer_size, fmt)
+FROM files f LEFT JOIN ducklake_table t USING(table_id)
+LEFT JOIN ducklake_schema s USING(schema_id)
+UNION ALL
+SELECT json_build_array('queue', path, path_is_relative, NULL, NULL, NULL, NULL)
+FROM ducklake_files_scheduled_for_deletion
+"""
+
+
+def catalog_files(db, logical):
+    output = pg('psql', '-XwAt', '-v', 'ON_ERROR_STOP=1', '-d', db, '-c', CATALOG_SQL)
+    records = set()
+    for line in output.splitlines():
+        kind, path, relative, size, rows, footer, fmt = json.loads(line)
+        if kind == 'queue' and relative is False:
+            path = Path(path).relative_to(logical / 'lake').as_posix()
+        elif relative is not True:
+            raise ValueError('Non-relative catalog reference')
+        if (not path or not path.endswith('.parquet') or Path(path).is_absolute()
+                or any(part in ('', '.', '..') for part in path.split('/'))):
+            raise ValueError('Invalid catalog path')
+        if kind != 'queue' and (fmt != 'parquet' or any(
+                type(x) is not int or x <= 0 for x in (size, rows, footer))):
+            raise ValueError('Invalid catalog metadata')
+        records.add((kind, 'lake/' + path, size, rows, footer))
+    if not any(r[0] == 'data' for r in records):
+        raise ValueError('No catalog data files')
+    return records
+
+
+def inspect_parquet(f, key):
+    import pyarrow.parquet as pq
+
+    try:
+        size = os.fstat(f.fileno()).st_size
+        if not size:
+            raise ValueError('Empty file')
+        parquet = pq.ParquetFile(f, page_checksum_verification=True)
+        meta = parquet.metadata
+        if not meta.num_columns or (key.startswith('lake/') and not meta.num_rows):
+            raise ValueError('Empty lake file or missing schema')
+        # A readable footer alone does not prove that the compressed pages decode.
+        rows = 0
+        for batch in parquet.iter_batches(batch_size=32768, use_threads=False):
+            batch.validate(full=True)
+            rows += batch.num_rows
+        if rows != meta.num_rows:
+            raise ValueError('Row count mismatch')
+        return size, rows, meta.serialized_size
+    except (OSError, ValueError, RuntimeError) as exc:
+        raise ValueError(f'Unreadable Parquet: {key}') from exc
+
+
+def match_catalogs(mapping, refs, metadata):
+    # The same tree may serve several catalogs with different retained snapshots.
+    covered = {name: set() for name in metadata}
+    for db, name in mapping.items():
+        for kind, key, size, rows, footer in refs[db]:
+            actual = metadata[name].get(key)
+            if actual is None or (kind != 'queue' and actual != (size, rows, footer)):
+                raise ValueError(f'Catalog mismatch: {db} {kind} {key}')
+            covered[name].add(key)
+    for name, files in metadata.items():
+        if covered[name] != {key for key in files if key.startswith('lake/')}:
+            raise ValueError('Unaccounted lake file')
+
+
+def inventory(root, metadata=None):
     if root.resolve(strict=True) != root:
         raise ValueError('Unexpected physical root')
     files = {}
@@ -26,7 +104,11 @@ def inventory(root):
                 visit(p)
             elif stat.S_ISREG(mode):
                 with os.fdopen(os.open(p, os.O_RDONLY | os.O_NOFOLLOW), 'rb') as f:
-                    files[p.relative_to(root).as_posix()] = hashlib.file_digest(f, 'sha256').hexdigest()
+                    key = p.relative_to(root).as_posix()
+                    files[key] = hashlib.file_digest(f, 'sha256').hexdigest()
+                    if metadata is not None and p.suffix.lower() == '.parquet':
+                        f.seek(0)
+                        metadata[key] = inspect_parquet(f, key)
             else:
                 raise ValueError('Links and special files are forbidden')
 
@@ -110,8 +192,14 @@ def stage(plan, target):
     def versions():
         return {db: version(db, logical / name / 'data') for db, name in mapping.items()}
 
+    def references():
+        return {db: catalog_files(db, logical / name / 'data') for db, name in mapping.items()}
+
     start = versions()
-    original = {name: inventory(src) for name, src in roots.items()}
+    refs = references()
+    metadata = {name: {} for name in roots}
+    original = {name: inventory(src, metadata[name]) for name, src in roots.items()}
+    match_catalogs(mapping, refs, metadata)
     dumps = {}
     for db in mapping:
         dump = target / (db + '.dump')
@@ -140,7 +228,7 @@ def stage(plan, target):
             raise ValueError('Unexpected staged entry')
     checked_roots()
     check_socket()
-    if versions() != start:
+    if versions() != start or references() != refs:
         raise ValueError('Catalog changed')
     doc = dict(schema=1, catalogs=mapping, versions=start, dumps=dumps, files=original)
     # A partial directory never has the completion marker.
