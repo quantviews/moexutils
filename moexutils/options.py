@@ -216,9 +216,34 @@ def _recover_missing_contracts(workers: int) -> int:
     return len(contracts)
 
 
+def _observed_bounds(tables, todo):
+    """Keep actual history covered when ISS truncates a previously reported interval."""
+    if not todo or not {'options', 'options_contracts'} <= tables:
+        return None
+    names = [r['name'] for r in todo]
+    return lake.query(f"""
+        SELECT c.secid AS secid, c.series_name, min(h.date) AS first_seen, max(h.date) AS last_seen
+        FROM lake.options_contracts c JOIN lake.options h
+          ON h.SECID = c.secid AND h.date BETWEEN c.history_from AND c.history_till
+        WHERE c.series_name IN ({','.join('?' * len(names))})
+        GROUP BY c.secid, c.series_name
+    """, names)
+
+
+def _cover_observations(frame, bounds):
+    if bounds is None or bounds.is_empty():
+        return frame
+    joined = frame.join(bounds, on=['secid', 'series_name'], how='left')
+    return joined.with_columns(
+        pl.min_horizontal('history_from', 'first_seen').alias('history_from'),
+        pl.max_horizontal('history_till', 'last_seen').alias('history_till'),
+    ).drop('first_seen', 'last_seen')
+
+
 def update_registry(start=None, end=None, workers: int = 4, flush_every: int = 50) -> dict:
     """Resume expired-series backfill and refresh active series once per day.
 
+    Revisit through expiry + 2 calendar days, or the next available run.
     Scope defaults to the date range of stored options history. Completed series
     are checkpointed only after both contracts and metadata have been saved.
     A failed series remains pending; successful series are saved before raising.
@@ -249,8 +274,9 @@ def update_registry(start=None, end=None, workers: int = 4, flush_every: int = 5
                              pl.col('start_date').fill_null(start) <= end)
     todo = [row for row in relevant.to_dicts()
             if state.get(STATE_PREFIX + row['name'], dt.date.min)
-            < min(today, row['expiration_date']) or row['lot_size'] is None]
+            < min(today, row['expiration_date'] + dt.timedelta(days=2)) or row['lot_size'] is None]
     logger.info(f'[INFO] Options registry: {len(todo)} pending / {relevant.height} relevant series')
+    bounds = _observed_bounds(tables, todo)
     frames, metadata, errors = [], [], []
     completed, written = 0, 0
 
@@ -260,7 +286,8 @@ def update_registry(start=None, end=None, workers: int = 4, flush_every: int = 5
             return
         nonempty = [frame for frame in frames if frame.height]
         if nonempty:
-            written += _write_changes('options_contracts', pl.concat(nonempty, how='diagonal_relaxed'))
+            incoming = pl.concat(nonempty, how='diagonal_relaxed')
+            written += _write_changes('options_contracts', _cover_observations(incoming, bounds))
         rows = pl.DataFrame(metadata, schema=series.schema)
         _write_changes('options_series', rows)
         lake.write('load_state', pl.DataFrame({'name': [STATE_PREFIX + r['name'] for r in metadata],
@@ -273,6 +300,8 @@ def update_registry(start=None, end=None, workers: int = 4, flush_every: int = 5
         for future in as_completed(jobs):
             try:
                 frame, row = future.result()
+                if row['expiration_date'] < today and row['lot_size'] is not None and frame.is_empty():
+                    raise ValueError('Empty archived series with known lot size')
             except Exception as error:
                 logger.warning(f'[WARN] Options series {jobs[future]}: {error}')
                 errors.append(error)
