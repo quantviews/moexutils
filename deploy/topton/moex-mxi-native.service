@@ -1,0 +1,11 @@
+[Unit]
+Description=Isolated MXI observations and verification on TOPTON
+
+[Service]
+Type=oneshot
+WorkingDirectory=/data/moex/transition/mxi
+UMask=0077
+Environment=PYTHONDONTWRITEBYTECODE=1 POLARS_MAX_THREADS=4 OPENBLAS_NUM_THREADS=2
+ExecStart=/bin/bash -ec 'source /data/moex/ops/market-env.sh && cd /data/moex/transition/mxi && exec ../env/bin/python mxi_morning.py'
+NoNewPrivileges=yes
+TimeoutStartSec=270

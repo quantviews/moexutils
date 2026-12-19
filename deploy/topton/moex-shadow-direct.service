@@ -1,0 +1,12 @@
+[Unit]
+Description=Direct TOPTON to SOYO shadow delivery for verified inputs
+After=moex-private-cycle.service
+
+[Service]
+Type=oneshot
+UMask=0077
+WorkingDirectory=/data/moex/transition
+ExecStart=/bin/bash -c 'source /data/moex/ops/market-env.sh && cd /data/moex/transition && exec env/bin/python direct_shadow.py'
+Environment=PYTHONDONTWRITEBYTECODE=1 POLARS_MAX_THREADS=4 OPENBLAS_NUM_THREADS=2
+TimeoutStartSec=25min
+NoNewPrivileges=yes

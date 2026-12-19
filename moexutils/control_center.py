@@ -283,7 +283,8 @@ def portfolio_details(root, workspace=None):
                 limitations=['Portfolio amounts, positions, account identifiers and credentials are not exported'])
 
 
-def collect(inventory_root, finance_root, research_root, data_root, portfolio_root, *, with_lake=True):
+def collect(inventory_root, finance_root, research_root, data_root, portfolio_root, *,
+            with_lake=True, mxi_archive=None):
     projects, datasets = read(inventory_root/'projects.yaml'), read(inventory_root/'datasets.yaml')
     by_name = {name: [r for r in projects if r['name'] == name] for name in PROJECTS}
     if any(len(v) != 1 for v in by_name.values()):
@@ -367,7 +368,7 @@ def collect(inventory_root, finance_root, research_root, data_root, portfolio_ro
                     record['details']['strategy_cards'] = strategy_cards(root)
                 except (OSError, ValueError, KeyError, TypeError):
                     record['errors'].append('strategy_cards_unavailable')
-                d = mxi_details(data_root, root)
+                d = mxi_details(data_root, root) if mxi_archive is None else mxi_details(mxi_archive, mxi_archive)
                 record['details'].update(d)
                 decision = d['last_decision']
                 if decision:

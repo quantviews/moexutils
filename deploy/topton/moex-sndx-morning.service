@@ -1,0 +1,13 @@
+[Unit]
+Description=MOEX Utils SNDX closings and Intelligence Monitor read-only acceptance
+After=moex-postgres.service
+Requires=moex-postgres.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/moex-trial/index-morning
+ExecStart=%h/moex-trial/runtime/bin/python -IB index_morning.py
+Environment=TZ=Europe/Moscow POLARS_MAX_THREADS=3 OPENBLAS_NUM_THREADS=1
+NoNewPrivileges=yes
+UMask=0077
+TimeoutStartSec=240

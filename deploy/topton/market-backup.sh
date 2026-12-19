@@ -2,8 +2,13 @@
 # Prepare an encrypted snapshot, then replicate immutable objects to a dedicated NAS folder.
 set -euo pipefail
 source /data/moex/ops/market-env.sh
+# Opt-in for the shadow instance only. Keep the existing timer and retries.
+if [[ ${1:-run} == run && -f "$OPS/enable-shadow-refresh" ]]; then
+    bash "$OPS/refresh-shadow-market.sh" --daily
+fi
 exec 9>"$OPS/backup.lock"
 flock -n 9
+test ! -e "$OPS/refresh.pending" || { echo 'Shadow refresh incomplete' >&2; exit 1; }
 export RESTIC_PASSWORD_FILE="$OPS/restic.key" RESTIC_CACHE_DIR="$OPS/cache"
 export RCLONE_CONFIG="$OPS/nas.conf"
 repo="$OPS/local-v1"
@@ -34,7 +39,7 @@ prepare() {
     test "$v" = "$(version)" && test "$before" = "$(fingerprint)" || { echo 'Source changed' >&2; exit 1; }
     backup check
     python - "$OPS" "$v" "$before" <<'PY'
-import json,sys,datetime,pathlib
+import json,sys,datetime,pathlib,hashlib
 root = pathlib.Path(sys.argv[1])
 summary = json.loads((root/'backup.ndjson').read_text().splitlines()[-1])
 report = {"prepared_at":datetime.datetime.now(datetime.timezone.utc).isoformat(),
@@ -43,6 +48,11 @@ report = {"prepared_at":datetime.datetime.now(datetime.timezone.utc).isoformat()
           "added":summary["data_added"], "source":sys.argv[3]}
 if json.loads((root/'stage/expected.json').read_text())['version']!=report['version']:
     raise RuntimeError('Catalog changed')
+report['fingerprint']=hashlib.sha256((root/'stage/expected.json').read_bytes()).hexdigest()
+if (root/'refresh.json').exists():
+    refreshed=json.loads((root/'refresh.json').read_bytes())
+    if refreshed['snapshot']!=report['version'] or refreshed['fingerprint']!=report['fingerprint']:
+        raise RuntimeError('Backup does not match the reviewed market')
 (root/'prepared.tmp').write_text(json.dumps(report))
 (root/'prepared.tmp').replace(root/'prepared.json')
 print(report)
@@ -62,6 +72,17 @@ PY
     fi
 }
 publish() {
+    python - "$OPS" "$(version)" "$(fingerprint)" <<'PY'
+import json,sys,pathlib
+root = pathlib.Path(sys.argv[1])
+prepared = json.loads((root/'prepared.json').read_bytes())
+if str(prepared['version']) != sys.argv[2] or prepared['source'] != sys.argv[3]:
+    raise SystemExit('Prepared market backup is stale')
+if (root/'refresh.json').exists():
+    refresh = json.loads((root/'refresh.json').read_bytes())
+    if refresh['snapshot'] != prepared['version'] or refresh['fingerprint'] != prepared.get('fingerprint'):
+        raise SystemExit('Prepared backup does not match the final QC snapshot')
+PY
     test -s "$RCLONE_CONFIG"
     test "$(stat -c '%a:%u' "$RCLONE_CONFIG")" = "600:$(id -u)"
     # Refuse a different repository or an unavailable share before writing.

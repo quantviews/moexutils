@@ -1,0 +1,10 @@
+[Unit]
+Description=Check incoming private revisions on TOPTON
+
+[Timer]
+OnCalendar=*-*-* *:37:00 Europe/Moscow
+Persistent=true
+Unit=moex-private-cycle.service
+
+[Install]
+WantedBy=timers.target

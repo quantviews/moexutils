@@ -1,0 +1,12 @@
+[Unit]
+Description=Verify previous SNDX close before Intelligence Monitor collects markets
+
+[Timer]
+OnCalendar=*-*-* 06:35:00 Europe/Moscow
+OnCalendar=*-*-* 07:00,20:00 Europe/Moscow
+AccuracySec=1s
+Persistent=true
+Unit=moex-sndx-morning.service
+
+[Install]
+WantedBy=timers.target
