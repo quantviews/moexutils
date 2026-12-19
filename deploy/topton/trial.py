@@ -18,7 +18,7 @@ def environment():
     env.update(TZ='Europe/Moscow', MOEX_NO_NOTIFY='1', MOEX_PG_BIN=str(BIN),
                LD_LIBRARY_PATH=str(BASE/'pg/usr/lib/x86_64-linux-gnu'),
                MOEX_DATA_ROOT=str(RUN/'data'), MOEX_PG_HOST=str(BASE/'socket'),
-               MOEX_PG_PORT='55432', MOEX_PG_USER='marcel', MOEX_PG_DATABASE='moex_run36163',
+               MOEX_PG_PORT='55432', MOEX_PG_USER=Path.home().name, MOEX_PG_DATABASE='moex_run36163',
                PGPASSFILE=str(RUN/'peer.pgpass'), REQUESTS_CA_BUNDLE=str(BASE/'moex.pem'))
     return env
 
@@ -44,7 +44,9 @@ def inspect(stage):
 @flow(name='moex-topton-trial', retries=0, persist_result=False)
 def trial():
     log = get_run_logger()
-    if not (RUN/'verified').is_file() or RUN.resolve() != RUN or (RUN/'data/lake').resolve() != RUN/'data/lake':
+    if (not (RUN/'verified').is_file() or RUN.resolve() != RUN
+            or (RUN/'data').resolve() not in (RUN/'data', Path('/data/moex/trial/run36163/data'))
+            or not (RUN/'data/lake').is_dir() or (RUN/'data/lake').is_symlink()):
         raise RuntimeError('Missing isolated trial')
     env = environment()
     query = [str(BIN/'psql'), '-X', '-At', '-h', env['MOEX_PG_HOST'], '-p', '55432', '-d', 'moex_run36163',

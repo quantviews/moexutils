@@ -69,8 +69,8 @@ def positions(folder, day):
     return {'observed_at': received.isoformat(), 'rows': len(frame), 'published_at': None}
 
 
-def build(folder, source, day):
-    dates, snap = check_calendar(day)
+def build(folder, source, day, *, calendar_check=None):
+    dates, snap = (calendar_check or check_calendar)(day)
     result = m.load(source/'status.json')
     if result['status'] != 'ready' or m.stamp(result['observed_at']).astimezone(m.MSK).date() != day:
         raise ValueError('No successful morning positions for this date')

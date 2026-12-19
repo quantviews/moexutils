@@ -1,0 +1,10 @@
+[Unit]
+Description=Verify encrypted recovery of private finance inputs
+
+[Service]
+Type=oneshot
+UMask=0077
+WorkingDirectory=/data/moex/transition
+ExecStart=/data/moex/transition/env/bin/python private_cycle.py
+TimeoutStartSec=45min
+NoNewPrivileges=yes

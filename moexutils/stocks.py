@@ -558,12 +558,22 @@ def fetch_stock(ticker: str, start, end=None, session: Optional[requests.Session
             .sort('date'))
 
 
-def fetch_index(ticker: str, start, end=None, session: Optional[requests.Session] = None) -> pl.DataFrame:
+def fetch_index(ticker: str, start, end=None, session: Optional[requests.Session] = None,
+                *, strict_sndx: bool = False) -> pl.DataFrame:
     """История индекса из ISS: date, ticker, BOARDID, close, value_rub (оборот), volume."""
-    raw = iss.security_history(INDEX_MARKET, ticker, start, end, session,
-                               columns=['BOARDID', 'CLOSE', 'VALUE', 'VOLUME'])
+    columns = ['BOARDID', 'CLOSE', 'VALUE', 'VOLUME']
+    if strict_sndx:
+        columns.extend(['TRADINGSESSION', 'TRADE_SESSION_DATE'])
+    raw = iss.security_history(INDEX_MARKET, ticker, start, end, session, columns=columns)
     if raw.is_empty():
         return pl.DataFrame()
+    if strict_sndx:
+        raw = raw.filter(pl.col('BOARDID') == 'SNDX')
+        if (raw['date'].n_unique() != raw.height or
+                not raw.select(((pl.col('TRADINGSESSION').cast(pl.String) == '3') &
+                                (pl.col('TRADE_SESSION_DATE').cast(pl.String) == pl.col('date').cast(pl.String)))
+                               .fill_null(False).all()).item()):
+            raise ValueError(f'{ticker}: ambiguous SNDX trading session')
     return (raw.sort('VALUE', nulls_last=False).unique('date', keep='last')
             .filter(pl.col('CLOSE').is_not_null())
             .select('date', pl.lit(ticker).alias('ticker'), 'BOARDID', pl.col('CLOSE').alias('close'),
@@ -800,12 +810,29 @@ def add_stock(ticker: str, start='2002-01-01', div_folder: Optional[str] = None,
     return lake.write('stocks', full)
 
 
-def update_indexes(tickers: Iterable[str] = DEFAULT_INDEXES, session: Optional[requests.Session] = None) -> int:
+def update_indexes(tickers: Iterable[str] = DEFAULT_INDEXES, session: Optional[requests.Session] = None,
+                   *, closed_dates: Optional[Iterable[dt.date]] = None) -> int:
     """
     Дозагрузка индексов в lake.indexes с последней даты (она перекачивается);
     без истории — с 2000 года. Пишутся только новые и изменившиеся строки.
+    closed_dates задаёт точное окно итогов SNDX для атомарной проверки и записи всего набора.
     """
     session = session or iss.make_session()
+    if closed_dates is not None:
+        dates = list(closed_dates)
+        if not dates or dates != sorted(set(dates)):
+            raise ValueError('Expected ordered unique closing dates')
+        changes = []
+        for ticker in (t.upper() for t in tickers):
+            new = fetch_index(ticker, dates[0], dates[-1], session=session, strict_sndx=True)
+            if (new.is_empty() or new['date'].to_list() != dates or
+                    not all(v is not None and math.isfinite(v) and v > 0 for v in new['close'])):
+                raise ValueError(f'{ticker}: incomplete SNDX closes through {dates[-1]}')
+            old = read_index(ticker, start=dates[0], end=dates[-1])
+            if old.height and old['date'].n_unique() != old.height:
+                raise ValueError(f'{ticker}: duplicate stored date')
+            changes.append(_changed_rows(old.select(new.columns) if old.height else old, new, ['date', 'ticker']))
+        return lake.write('indexes', pl.concat(changes, how='vertical_relaxed')) if changes else 0
     have = (lake.query("SELECT ticker, max(date) AS last FROM lake.indexes GROUP BY ticker")
             if 'indexes' in lake.tables() else pl.DataFrame(schema={'ticker': pl.Utf8, 'last': pl.Date}))
     last = dict(zip(have['ticker'].to_list(), have['last'].to_list()))

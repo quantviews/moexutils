@@ -11,9 +11,19 @@ import duckdb
 
 HOME = Path.home()/'moex-trial'
 ROOT = HOME/'run36163/data/lake'
+TRIAL_VOLUME = Path('/data/moex/trial')
 DB = 'moex_run36163'
 SOCKET = HOME/'socket'
 PORT = 55432
+
+
+def physical_root():
+    physical = ROOT.resolve(strict=True)
+    if physical != ROOT and not (
+            ROOT == HOME/'run36163/data/lake' and ROOT.parent.parent.resolve() == ROOT.parent.parent
+            and physical == TRIAL_VOLUME/'run36163/data/lake' and not ROOT.is_symlink()):
+        raise ValueError('Unexpected lake root')
+    return physical
 
 
 def inline_columns(db):
@@ -48,7 +58,7 @@ def export(folder, output, commands):
     catalog = folder/'catalog.ducklake'
     with duckdb.connect() as db:
         db.execute("LOAD postgres")
-        db.execute(f"ATTACH 'dbname={DB} host={SOCKET} port={PORT} user=marcel' AS src (TYPE postgres, READ_ONLY)")
+        db.execute(f"ATTACH 'dbname={DB} host={SOCKET} port={PORT}' AS src (TYPE postgres, READ_ONLY)")
         db.execute(f"ATTACH '{catalog}' AS dst")
         db.execute('BEGIN')
         replacements = inline_columns(db)
@@ -81,12 +91,14 @@ def export(folder, output, commands):
             raise RuntimeError('Source changed during export')
     with duckdb.connect() as db:
         db.execute("SET threads=4")
-        db.execute(f"ATTACH 'ducklake:postgres:dbname={DB} host={SOCKET} port={PORT} user=marcel' AS lake (READ_ONLY)")
+        db.execute(f"ATTACH 'ducklake:postgres:dbname={DB} host={SOCKET} port={PORT}' AS lake (READ_ONLY)")
         expected = fingerprints(db, version)
+    physical = physical_root()
     files = []
     for name, size, relative in rows:
-        path = ROOT/name
-        if not relative or path.resolve(strict=True) != path or not path.is_relative_to(ROOT) or path.suffix != '.parquet':
+        path = physical/name
+        if (not relative or Path(name).is_absolute() or path.resolve(strict=True) != path
+                or not path.is_relative_to(physical) or path.suffix != '.parquet'):
             raise ValueError('Unexpected file path')
         if path.stat().st_size != size:
             raise ValueError('Unexpected size')
@@ -102,7 +114,7 @@ def export(folder, output, commands):
     if not isinstance(request, list) or len(request) > len(files) or any(
             type(i) is not int or not 0 <= i < len(files) for i in request) or request != sorted(set(request)):
         raise ValueError('Invalid file indexes')
-    for path in [catalog, *(ROOT/files[i][0] for i in request)]:
+    for path in [catalog, *(physical/files[i][0] for i in request)]:
         with path.open('rb') as f:
             shutil.copyfileobj(f, output, 1024*1024)
 
