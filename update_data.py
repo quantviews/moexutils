@@ -256,10 +256,15 @@ def main(
     if do_rates:
         print("=== 1g. RUONIA, КБД, денежные потоки облигаций, параметры бумаг ===")
         if _lake_tables(warnings) is not None:
+            def update_reference_data():
+                refdata.update_refdata()
+                if do_bonds:
+                    history.refresh_bond_sizes()
+
             for title, step in (("RUONIA", rates.update_ruonia),
                                 ("КБД", rates.update_zcyc),
                 ("КБД: пропуски", rates.repair_zcyc),
-                ("Параметры бумаг (объем выпуска, листинг)", refdata.update_refdata),
+                ("Параметры бумаг (объем выпуска, листинг)", update_reference_data),
                 ("Состав и веса индексов", indices.update_index_weights),
                                 # по субботам — все будущие потоки, в остальные ночи — окно ±дни
                                 ("Денежные потоки облигаций", lambda: cashflows.update_cashflows(
