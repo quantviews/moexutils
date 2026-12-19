@@ -3,9 +3,9 @@
     "ticker": "PIKK",
     "last_price_date": "2026-10-15",
     "no_regular_prices_from": "2026-10-16",
-    "review_through": "2026-12-11",
-    "reviewed_on": "2026-12-12",
-    "reason": "С 20.10 торги приостановлены в связи с принудительным выкупом. В ISS TQBR 09–11.12 все три строки имеют CLOSE=null, NUMTRADES=0. Делистинг не подтверждён.",
-    "sources": ["https://www.moex.com/n104027", "https://www.moex.com/n105083"]
+    "review_through": "2026-12-18",
+    "reviewed_on": "2026-12-19",
+    "reason": "С 20.10 торги приостановлены в связи с принудительным выкупом. За 16.10–18.12.2026 на TQBR все 45 строк ISS имеют CLOSE=null и NUMTRADES=0. Делистинг не подтверждён.",
+    "sources": ["https://www.moex.com/n104027", "https://www.moex.com/n105083", "https://iss.moex.com/iss/history/engines/stock/markets/shares/boards/TQBR/securities/PIKK.json?from=2026-10-15&till=2026-12-18"]
   }
 ]
