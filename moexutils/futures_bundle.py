@@ -21,7 +21,13 @@ def _write_json(path, data):
     path.write_text(json.dumps(data, ensure_ascii=False, indent=2, default=str), encoding='utf-8')
 
 
-def fetch_candles(secid, board, start, end, root, session=None):
+class UnstableDates(ValueError):
+    def __init__(self, secid, board, dates):
+        super().__init__(f'Invalid daily candle dates: {secid}/{board}')
+        self.dates = set(dates)
+
+
+def fetch_candles(secid, board, start, end, root, session=None, *, required_dates=()):
     """Archive every successful page. Empty is explicit availability, not an error."""
     if board not in ('FUSR', 'FUSC'):
         raise ValueError('Expected FUSR or FUSC')
@@ -38,20 +44,41 @@ def fetch_candles(secid, board, start, end, root, session=None):
     url = f'{iss.ISS_URL}/engines/futures/markets/swaprates/boards/{board}/securities/{quote(secid, safe="")}/candles.json'
     frame = iss.fetch_pages(url, 'candles', {'from': str(start), 'till': str(end), 'interval': 24},
                             Recorder(), max_pages=200, empty_page_retries=2)
+    if frame.is_empty() and required_dates:
+        raise ValueError(f'Empty retry: {secid}/{board}')
     if frame.is_empty():
         frame = pl.DataFrame(schema={'date': pl.Date, 'swap_board': pl.String, 'close': pl.Float64,
                                      'begin': pl.String, 'end': pl.String})
     else:
         frame = frame.with_columns(pl.col('begin').str.slice(0, 10).str.to_date().alias('date'),
                                     pl.lit(board).alias('swap_board'))
-        if frame['date'].n_unique() != frame.height or not frame['date'].is_between(start, end).all():
+        dates = frame['date']
+        if dates.null_count() or not dates.is_between(start, end).all():
             raise ValueError(f'Invalid daily candle dates: {secid}/{board}')
+        if dates.n_unique() != frame.height:
+            raise UnstableDates(secid, board, dates)
+        if required_dates and not set(required_dates).issubset(dates):
+            raise UnstableDates(secid, board, dates)
     # Hash names avoid unsafe paths for future security codes.
     name = hashlib.sha256(f'{secid}/{board}'.encode()).hexdigest()
     _write_json(root / (name + '.json'), {'secid': secid, 'board': board,
         'observed_at': dt.datetime.now(dt.timezone.utc).isoformat(), 'from': start, 'till': end, 'pages': pages})
     frame.write_parquet(root / (name + '.parquet'))
     return frame
+
+
+def _download(secid, board, start, end, root, required_dates=()):
+    # ISS sometimes returns duplicate dates, even with conflicting values.
+    # Retry the whole range. Never choose between duplicates or splice pages.
+    required = set(required_dates)
+    attempts = 24 if required else 12
+    for attempt in range(attempts):
+        try:
+            return fetch_candles(secid, board, start, end, root, required_dates=required)
+        except UnstableDates as exc:
+            if attempt == attempts - 1:
+                raise
+            required.update(exc.dates)
 
 
 def classify(raw):
@@ -63,7 +90,7 @@ def classify(raw):
     return next((str(row['value']) for row in records if row.get('name') == 'TYPE'), 'unresolved')
 
 
-def export(*, compare=True, workers=4, output=None):
+def export(*, compare=True, workers=4, output=None, required_dates=None):
     """Export ALL raw FORTS history; never select only continuous/traded series.
 
     The audit does not certify effective historical specs, currency conversion,
@@ -112,7 +139,8 @@ def export(*, compare=True, workers=4, output=None):
         start = base['date'].min() if base.height else history['date'].min()
         end = history['date'].max()
         try:
-            candles = fetch_candles(secid, board, start, end, raw_root)
+            known = (required_dates or {}).get((secid, board), ())
+            candles = _download(secid, board, start, end, raw_root, known)
             comparison = None
             if candles.height and base.height and base['date'].n_unique() == base.height:
                 comparison = perpetual_audit.compare_funding(base, candles, secid=secid).with_columns(

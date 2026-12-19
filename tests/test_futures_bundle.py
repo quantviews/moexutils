@@ -42,6 +42,33 @@ def test_empty_archive_is_preserved(tmp_path):
     assert df.is_empty() and list(tmp_path.glob('*.json'))
 
 
+@pytest.mark.parametrize('short', [False, True])
+def test_retry_requires_full_unique_download(tmp_path, monkeypatch, short):
+    a = ['2026-10-01 00:00:00', '2026-10-01 23:00:00', 0]
+    b = ['2026-10-02 00:00:00', '2026-10-02 23:00:00', 1]
+    session = Session([[a, a, b], []] + ([[a], []] * 11 if short else [[a, b], []]))
+    monkeypatch.setattr(bundle.iss, 'make_session', lambda: session)
+    args = ('TEST', 'FUSR', dt.date(2026, 10, 1), dt.date(2026, 10, 2), tmp_path)
+    if short:
+        with pytest.raises(ValueError, match='Invalid daily candle dates'):
+            bundle._download(*args)
+        assert not list(tmp_path.iterdir())
+    else:
+        assert bundle._download(*args).height == 2
+
+
+def test_recovery_rechecks_dates_from_previous_archive(tmp_path, monkeypatch):
+    a = ['2026-10-01 00:00:00', '2026-10-01 23:00:00', 0]
+    b = ['2026-10-02 00:00:00', '2026-10-02 23:00:00', 1]
+    session = Session([[a], [], [a, b], []])
+    monkeypatch.setattr(bundle.iss, 'make_session', lambda: session)
+    end = dt.date(2026, 10, 2)
+    result = bundle._download('TEST', 'FUSR', dt.date(2026, 10, 1), end, tmp_path, {end})
+    assert result.height == 2
+    raw = json.loads(next(tmp_path.glob('*.json')).read_bytes())
+    assert len(raw['pages']) == 2 and raw['pages'][0]['payload']['candles']['data'] == [a, b]
+
+
 def test_duplicate_candles_not_accepted(tmp_path):
     row = ['2026-10-01 00:00:00', '2026-10-01 23:00:00', 0]
     with pytest.raises(ValueError, match='Invalid'):
