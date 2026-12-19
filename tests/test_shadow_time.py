@@ -108,13 +108,36 @@ def test_require_matching_market_backup():
             clock.market_source(refresh, backup | diff, 7, now)
 
 
+def test_shadow_inventory_is_pinned_and_does_not_replace_real_seed(tmp_path):
+    release = tmp_path/'release'
+    (release/'web').mkdir(parents=True)
+    seed = release/'web/snapshot.json'
+    inventory = tmp_path/'projects.json'
+    inventory.write_text('[{"id": "test", "name": "project"}]')
+    seed.write_text('{"sources":{"projects":{"state":"disconnected","rows":[]}}}')
+    with pytest.raises(ValueError, match='version'):
+        accept_shadow.adapter_release(release, tmp_path, inventory, '0'*64)
+    copy = accept_shadow.adapter_release(release, tmp_path, inventory,
+                                         hashlib.sha256(inventory.read_bytes()).hexdigest())
+    assert json.loads(seed.read_bytes())['sources']['projects']['rows'] == []
+    assert accept_shadow.adapter_release(copy, tmp_path, inventory, '0'*64) == copy
+
+
 def test_offline_consumer_reuses_verified_single_release(tmp_path, monkeypatch, capsys):
     pytest.importorskip('fcntl')
     monkeypatch.setattr(accept_shadow.Path, 'home', lambda: tmp_path)
     release = tmp_path/'control-center/current'
     release.mkdir(parents=True)
     (release/'financial.py').write_text('# test adapter')
+    (release/'web').mkdir()
+    (release/'web/snapshot.json').write_text(json.dumps(
+        dict(sources=dict(projects=dict(rows=[], state='disconnected')))))
+    private = tmp_path/'control-center-shadow'
+    private.mkdir()
+    inventory = private/'projects.json'
+    inventory.write_text('[{"id": "test", "name": "project"}]')
     doc, _ = sample()
+    doc['infrastructure_version'] = hashlib.sha256(inventory.read_bytes()).hexdigest()
     raw = json.dumps(doc)
     digest = hashlib.sha256(raw.encode()).hexdigest()
     pointer = dict(source_id=doc['source_id'], audience='owner', generated_at=NOW,

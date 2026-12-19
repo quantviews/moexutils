@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -54,6 +55,30 @@ def export(folder):
         print(json.dumps([pointer, raw.decode()]))
 
 
+def adapter_release(release, tmp, inventory, version):
+    """Use an independently provisioned inventory only for a disconnected seed."""
+    seed = json.loads((release/'web/snapshot.json').read_bytes())
+    projects = seed['sources']['projects']
+    if projects['rows'] or projects['state'] != 'disconnected':
+        return release
+    raw = inventory.read_bytes()
+    if sha256(raw).hexdigest() != version:
+        raise ValueError('Unverified Infrastructure inventory version')
+    rows = json.loads(raw)
+    if not rows or len({r['id'] for r in rows}) != len(rows):
+        raise ValueError('Invalid Infrastructure inventory')
+    projects['rows'] = rows
+    isolated = tmp/'adapter'
+    (isolated/'web').mkdir(parents=True)
+    if (release/'deploy').is_dir():
+        shutil.copytree(release/'deploy', isolated/'deploy', ignore=shutil.ignore_patterns('__pycache__'))
+    for pattern in ('*.py', '*.json'):
+        for path in release.glob(pattern):
+            shutil.copyfile(path, isolated/path.name)
+    (isolated/'web/snapshot.json').write_text(json.dumps(seed))
+    return isolated
+
+
 def accept(stream):
     import fcntl
     os.umask(0o077)
@@ -88,12 +113,15 @@ def accept(stream):
                     feed.mkdir(parents=True)
                     (feed/pointer['result_ref']).write_bytes(raw)
                     (feed/'latest.json').write_text(json.dumps(pointer))
-                    subprocess.run([sys.executable, str(release/'refresh.py'), '--base', str(base),
+                    version = json.loads(raw)['infrastructure_version']
+                    adapter = adapter_release(release, Path(tmp), root.parent/'projects.json', version)
+                    subprocess.run([sys.executable, str(adapter/'refresh.py'), '--base', str(base),
                                     '--only', 'financial_analytics'], check=True, timeout=90)
                     check_snapshot(base, digest)
                     receipt = dict(session=day, sha256=digest, projects=6, snapshot=audit['snapshot'],
                                    received_at=dt.datetime.now(dt.timezone.utc).isoformat(),
-                                   adapter_sha256=sha256((release/'financial.py').read_bytes()).hexdigest(),
+                                   adapter_sha256=sha256((adapter/'financial.py').read_bytes()).hexdigest(),
+                                   inventory_sha256=version if adapter != release else None,
                                    shadow_only=True)
                     (base/'receipt.json').write_text(json.dumps(receipt))
                     base.rename(dest)
