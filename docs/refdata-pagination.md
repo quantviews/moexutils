@@ -19,8 +19,27 @@ accept this exact difference, on dates from 2026-11-30, and only after checking:
 - unique, nonempty security identities and the requested effective date;
 - an empty response immediately after the returned range;
 - a second full enumeration with overlapping, offset-by-500 page boundaries;
-  every field must match the first enumeration, including the final empty page;
-- any different deficit, changed response, changing total or schema fails closed.
+  every field must match within each revision, including the final empty page.
+  A different deficit, changing total or schema always stops the load.
+
+## Two revisions observed for 2026-12-18
+
+Repeated live requests during the December 19 investigation returned 5,217
+unique securities against TOTAL 5,231. ISS alternated between `updatetime`
+04:05:01 and 04:05:02 on the requested date. Accrued interest differed for
+687 securities. All other fields matched. The rejected overnight responses
+were not archived, so these counts describe the reproduction.
+
+For this cursor anomaly only, mixed revisions trigger a bounded reconstruction.
+Each page must carry one timestamp. Exactly two timestamps on the requested
+date, one second apart, are allowed. Apart from `updatetime` and `accruedint`,
+every field and row position must agree across versions. Each version must
+pass both complete enumerations independently, including exact accrued interest
+and two separate reads at offset zero. The terminal empty page is rechecked.
+An incomplete version, third timestamp, conflicting value within a version or
+exhausted request budget stops the load. Only the later complete version is
+returned. The receipt includes both timestamps, the selection, request count
+and number of interest differences. Downstream change detection is unchanged.
 
 Accepted responses and evidence are retained in
 `<MOEX_DATA_ROOT>/reports/refdata-pagination/<date>-<uuid>/responses.json.gz`

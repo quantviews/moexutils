@@ -39,6 +39,50 @@ def test_complete_count_uses_normal_strict_path(tmp_path):
     assert not list(tmp_path.iterdir())
 
 
+class Alternating(Session):
+    def __init__(self, defect=None):
+        super().__init__(day='2026-12-18')
+        self.calls = {}
+        self.defect = defect
+
+    def get(self, url, params):
+        response = super().get(url, params)
+        block = response.data['securities']
+        block['columns'] += ['updatetime', 'accruedint']
+        offset = params['start']
+        n = self.calls.get(offset, 0)
+        self.calls[offset] = n + 1
+        version = (n + int(offset == 1000)) % 2
+        if self.defect == 'missing' and offset:
+            version = 0
+        for row in block['data']:
+            row.extend([f'2026-12-18 04:05:0{1+version}', float(version)])
+        if block['data'] and offset == 0:
+            first = block['data'][0]
+            if self.defect == 'field' and version:
+                first[2] += 1
+            if self.defect == 'interest' and n >= 2:
+                first[-1] += 1
+            if self.defect == 'mixed':
+                first[-2] = '2026-12-18 04:05:03'
+        return response
+
+
+def test_rebuilds_both_revisions_before_selecting_latest(tmp_path):
+    frame = refdata_pages.fetch('2026-12-18', Alternating(), audit_root=tmp_path)
+    assert frame.height == 1100 and frame['accruedint'].to_list() == [1.] * 1100
+    audit = json.loads(next(tmp_path.glob('*/audit.json')).read_bytes())
+    assert audit['selected_revision'] == '2026-12-18 04:05:02'
+    assert audit['accruedint_differences'] == 1100
+
+
+@pytest.mark.parametrize('defect', ['field', 'interest', 'mixed', 'missing'])
+def test_rejects_unverified_revision(tmp_path, defect):
+    with pytest.raises(ValueError):
+        refdata_pages.fetch('2026-12-18', Alternating(defect), max_pages=16, audit_root=tmp_path)
+    assert not list(tmp_path.iterdir())
+
+
 def test_reviewed_gap_requires_overlapping_reads_and_keeps_source_audit(tmp_path):
     session=Session()
     frame=refdata_pages.fetch(date(2026,11,30),session,audit_root=tmp_path)
