@@ -30,6 +30,17 @@ def result(row):
                    'unit': 'RUB', 'faceunit': 'RUB'}
 
 
+def test_shortened_iss_interval_keeps_only_observed_dates_of_same_series(env):
+    first, last = dt.date(2025, 1, 2), dt.date(2025, 2, 5)
+    old, new = [result(row)[0] for row in series_frame().to_dicts()]
+    lake.write('options_contracts', pl.concat([old, new]))
+    lake.write('options', pl.DataFrame({'SECID': ['REUSED'] * 3, 'BOARDID': ['ROPD'] * 3,
+                                        'date': [first, last, dt.date(2026, 2, 6)]}))
+    bounds = options._observed_bounds(set(lake.tables()), [{'name': 'OLD'}])
+    smaller = old.with_columns(pl.lit(first).alias('history_till'))
+    assert options._cover_observations(smaller, bounds)['history_till'].item() == last
+
+
 def test_archive_preserves_reused_codes_and_resumes(env, monkeypatch):
     monkeypatch.setattr(options, 'fetch_series', series_frame)
     calls = []

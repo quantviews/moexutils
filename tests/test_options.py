@@ -89,6 +89,27 @@ def test_options_included_in_nightly_other_markets(monkeypatch):
     assert 'options' in called
 
 
+def test_expiry_retry_updates_actual_status_once(env, monkeypatch):
+    from moexutils import options
+    expiry = dt.date.today() - dt.timedelta(days=3)
+    series = pl.DataFrame({'name': ['A'], 'start_date': [expiry], 'expiration_date': [expiry]})
+    lake.write('options_series', series.with_columns([
+        pl.lit(1. if k == 'lot_size' else None, dtype=v).alias(k) for k, v in options.LOT_FIELDS.items()]))
+    lake.write('load_state', pl.DataFrame({'name': [options.STATE_PREFIX+'A'],
+                                           'date': [expiry + dt.timedelta(days=1)]}))
+    contracts = pl.DataFrame({'series_name': ['A'], 'secid': ['X'], 'is_traded': [1.]})
+    lake.write('options_contracts', contracts)
+    monkeypatch.setattr(options, 'fetch_series', lambda: series)
+    monkeypatch.setattr(options, 'fetch_series_contracts', lambda row: (contracts.clear(), row))
+    with pytest.raises(ExceptionGroup):
+        options.update_registry(expiry, expiry)
+    monkeypatch.setattr(options, 'fetch_series_contracts',
+                        lambda row: (contracts.with_columns(pl.lit(0.).alias('is_traded')), row))
+    assert options.update_registry(expiry, expiry)['series_processed'] == 1
+    assert lake.query('select is_traded from lake.options_contracts').item() == 0
+    assert options.update_registry(expiry, expiry)['series_processed'] == 0
+
+
 def test_options_registry_updated_with_nightly_market_step(monkeypatch):
     called = []
     monkeypatch.setattr(update_data, '_update_dataset', lambda *args: None)

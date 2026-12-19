@@ -248,6 +248,59 @@ def read_securities(dataset: str = 'bonds', as_of: lake.AsOf = None) -> pl.DataF
     return lake.query(f"SELECT * FROM {lake.ref(table, as_of)} ORDER BY SECID")
 
 
+def _board_confirms_size(secid, size, session):
+    """A dated reference snapshot may lag the live card, or refer to a different amount."""
+    url = f'{iss.ISS_URL}/engines/stock/markets/bonds/securities/{secid}.json'
+    response = session.get(url, params={'iss.only': 'securities'})
+    response.raise_for_status()
+    boards = iss.to_frame(response.json()['securities'])
+    if boards.is_empty() or not {'SECID', 'ISSUESIZE'} <= set(boards.columns):
+        return False
+    return all(code == secid and value is not None and float(value) == size
+               for code, value in boards.select('SECID', 'ISSUESIZE').iter_rows())
+
+
+def refresh_bond_sizes(session: Optional[requests.Session] = None) -> int:
+    """Recheck divergent outstanding amounts against current ISS cards."""
+    if not {'stock_refdata', 'bonds_securities'} <= set(lake.tables()):
+        return 0
+    candidates = lake.query("""
+        WITH latest AS (
+            SELECT secid, date, issuesize FROM lake.stock_refdata
+            WHERE date <= ?
+            QUALIFY row_number() OVER (PARTITION BY secid ORDER BY date DESC) = 1
+        )
+        SELECT b.SECID, r.issuesize, b.ISSUESIZE AS previous FROM lake.bonds_securities b
+        JOIN latest r ON r.secid = b.SECID
+        WHERE r.issuesize > 0 AND b.ISSUESIZE IS DISTINCT FROM r.issuesize
+        ORDER BY b.SECID
+    """, [dt.date.today()])
+    if candidates.is_empty():
+        return 0
+    session = session or iss.make_session()
+    confirmed, unresolved = [], []
+    for secid, expected, previous in candidates.iter_rows():
+        card = iss.security_description(secid, session=session)
+        if card.get('SECID', secid) != secid or not card.get('ISSUESIZE'):
+            unresolved.append(secid)
+            continue
+        size = float(card['ISSUESIZE'])
+        if not (0 < size < float('inf')) or (size != expected and not _board_confirms_size(secid, size, session)):
+            unresolved.append(secid)
+            continue
+        if size != expected:
+            logger.info(f'[INFO] {secid}: live card and boards {size}, dated reference {expected}')
+        if size == previous:
+            continue
+        # Partial MERGE keeps unrelated fields and the original full-card FETCHED.
+        confirmed.append({'SECID': secid, 'ISSUESIZE': size})
+    written = lake.write('bonds_securities', pl.DataFrame(confirmed)) if confirmed else 0
+    logger.info(f'[INFO] Bond sizes: {written} confirmed, {len(unresolved)} unresolved')
+    if unresolved:
+        raise ValueError(f'Bond size sources disagree for {len(unresolved)} bonds: {unresolved[:10]}')
+    return written
+
+
 def update_securities(dataset: str = 'bonds', max_new: Optional[int] = 500,
                       session: Optional[requests.Session] = None, flush_every: int = 200) -> int:
     """

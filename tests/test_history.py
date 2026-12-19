@@ -158,6 +158,26 @@ class TestHistory:
         assert history.update_securities('bonds') == 0 and asked == []
 
 
+def test_refresh_bond_sizes_requires_both_sources(lake_env, monkeypatch):
+    today = dt.date.today()
+    lake.write('bonds_securities', pl.DataFrame({
+        'SECID': ['A', 'B'], 'ISSUESIZE': [100., 100.], 'FETCHED': ['old', 'old']}))
+    lake.write('stock_refdata', pl.DataFrame({
+        'secid': ['A', 'A', 'A', 'B'], 'issuesize': [100., 50., 70., 30.],
+        'date': [today + dt.timedelta(days=i) for i in (-1, 0, 1, 0)]}))
+    cards = {'A': '50', 'B': '40'}
+    monkeypatch.setattr(iss, 'security_description', lambda s, session: {'ISSUESIZE': cards[s]})
+    monkeypatch.setattr(history, '_board_confirms_size', lambda *args: False)
+    with pytest.raises(ValueError, match='disagree'):
+        history.refresh_bond_sizes()
+    assert lake.query('select ISSUESIZE,FETCHED from lake.bonds_securities order by SECID').rows() == [
+        (50., 'old'), (100., 'old')]
+    monkeypatch.setattr(history, '_board_confirms_size', lambda *args: True)
+    assert history.refresh_bond_sizes() == 1
+    assert lake.query("select ISSUESIZE from lake.bonds_securities where SECID='B'").item() == 40
+    assert history.refresh_bond_sizes() == 0
+
+
 def test_nightly_update_without_start_skips_backfill(lake_env):
     recent = (dt.date.today() - dt.timedelta(days=3)).isoformat()
     history.update('bonds', start=recent, session=FakeISS(two_bonds))
