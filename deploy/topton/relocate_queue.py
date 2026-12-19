@@ -7,11 +7,18 @@ import subprocess
 BASE = Path.home()/'moex-trial'
 FOLDERS = {'moex_trial': 'pg36163', 'moex_run36163': 'run36163', 'moex_restore36163': 'run36163'}
 OLD = 'F:/moex-data/lake/'
+TRIAL_VOLUME = Path('/data/moex/trial')
 
 
 def validate_paths(root, queued, active):
-    if root.resolve(strict=True) != root:
-        raise ValueError('Unexpected root')
+    physical = root.resolve(strict=True)
+    if physical != root:
+        allowed = {BASE/name/'data/lake': TRIAL_VOLUME/name/'data/lake'
+                   for name in (*FOLDERS.values(), 'nas_20261213_132030')}
+        if (allowed.get(root) != physical or root.is_symlink()
+                or root.parent.parent.resolve() != root.parent.parent):
+            raise ValueError('Unexpected root')
+        root = physical
     for full in queued:
         if not full.startswith(OLD):
             raise ValueError('Unexpected Windows prefix')
