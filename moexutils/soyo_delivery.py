@@ -1,4 +1,4 @@
-"""Hourly owner feed. Run only on the dedicated Windows pool."""
+"""Event-driven owner feed with scheduled fallback. Run only on the dedicated Windows pool."""
 import json
 import os
 import subprocess

@@ -1,0 +1,9 @@
+[Unit]
+Description=Wake moex-private-cycle on input changes
+
+[Path]
+PathChanged=/data/moex/private-inputs/incoming.json
+Unit=moex-private-cycle.service
+
+[Install]
+WantedBy=default.target

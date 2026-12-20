@@ -38,8 +38,7 @@ Control Center на SOYO читает `~/control-center/feeds/financial-analytic
 
 ## Prefect и действующие расписания
 
-С 12 декабря Prefect на SOYO запускает `financial-delivery/hourly` каждый час
-в :26:35 МСК. Экспорт выполняет Windows Worker из пула `moex-windows`.
+С 12 декабря Prefect на SOYO запускает `financial-delivery/hourly` по событиям и в контрольных окнах 01:15 и 19:15 МСК. Экспорт выполняет Windows Worker из пула `moex-windows`.
 Прежняя задача доставки Windows отключена. Ночное обновление рынка
 остаётся в задаче Windows `MOEX data nightly`. На TOPTON испытания идут
 отдельно. [Регламент и откат](../deploy/soyo/README.md) · [TOPTON](../deploy/topton/README.md)

@@ -25,6 +25,8 @@ def supervise():
     win32job.SetInformationJobObject(job, win32job.JobObjectExtendedLimitInformation, limits)
     win32job.AssignProcessToJobObject(job, -1)
     job.Detach()
+    from moexutils import delivery_events
+    delivery_events.start()
     delay = 5
     while True:
         started = time.monotonic()

@@ -487,3 +487,15 @@ moex-sndx-morning.service и moex-sndx-morning.timer в ~/.config/systemd/user,
 `systemctl --user enable --now moex-sndx-morning.timer`. Требуется linger.
 Для остановки новых запусков использовать
 `systemctl --user disable --now moex-sndx-morning.timer`.
+
+## События пробной доставки
+
+Рядом с действующими пользовательскими service установить одноимённые .path
+и .timer для moex-private-cycle и moex-shadow-direct. После daemon-reload включить
+оба path через enable --now и перезапустить оба таймера. incoming.json запускает
+проверку восстановления. Смена проверенного latest.json, квитанций рынка или каталога
+поставок MXI вызывает пробную доставку. Повторный запуск проверяет версии.
+Для пропущенных изменений и вложенных файлов MXI, которые systemd не отслеживает
+рекурсивно, оставлены 01:37 и 19:37, 01:47 и 19:47 МСК соответственно.
+Откатить можно через disable --now обоих path и возврат старых timer с daemon-reload
+и restart. Исполнитель штатной доставки остаётся на Windows.

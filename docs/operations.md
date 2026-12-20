@@ -16,7 +16,7 @@
 | Windows | Основная база PostgreSQL и DuckLake в `F:\moex-data`. Задача `MOEX data nightly` запускается вт–сб в 00:30 | `logs/update.log`, таблицы `update_runs` и `quality_log` |
 | Windows | Проверка `Quantviews MOEX health watch` каждые 10 минут, уведомления владельцу при новых проблемах | `watch-status.json` |
 | Windows | [Инкрементальная копия на NAS](nas-incremental.md) вт–сб в 02:10 и при входе пользователя | `%LOCALAPPDATA%\Quantviews\MoexBackup\latest.json` |
-| SOYO | Сервер Prefect и Control Center. Задание `financial-delivery/hourly` в пуле `moex-windows` запускается каждый час в :26:35 | [Financial Analytics](http://soyo.tail51a25f.ts.net:8088/#Financial) и `prefect-acceptance.json` |
+| SOYO | Сервер Prefect и Control Center. Задание `financial-delivery/hourly` в пуле `moex-windows` запускается по событиям и в 01:15 и 19:15 МСК | [Financial Analytics](http://soyo.tail51a25f.ts.net:8088/#Financial) и `prefect-acceptance.json` |
 | TOPTON | PostgreSQL, SSH-туннель и Worker `moex-topton-01`. Рабочий ночной таймер сюда пока не перенесён | [Pipeline Runs](http://soyo.tail51a25f.ts.net:8088/#Pipelines), пул `moex-topton` |
 | Windows, профиль TOPTON | Локальная копия только для чтения в `F:\moex-topton-reader`. Синхронизация вручную по SSH | `current.json`, `lake.REPLICA_INFO` |
 
@@ -85,7 +85,7 @@ Get-Content "$feed\watch-status.json" -Raw | ConvertFrom-Json |
 | Симптом | Что проверить и как действовать |
 |---|---|
 | К 01:05 в день запуска нет успешного обновления | Сверьте состояние задачи, начало и конец последней попытки. Перед повтором убедитесь, что процесс уже завершён. Не запускайте одновременно Windows и Prefect на одном хранилище. |
-| Сводка старше 90 минут | Проверьте `financial-delivery/hourly`, `moex-windows-01` и туннель. Сопоставьте ID запуска с последней квитанцией. Старый таймер доставки Windows оставьте выключенным. |
+| Нет квитанции до 02:00 или 20:00 МСК | Проверьте `financial-delivery/hourly`, `moex-windows-01` и туннель. Сопоставьте ID запуска с последней квитанцией. Старый таймер доставки Windows оставьте выключенным. |
 | Бот молчит | Проверьте `checked_at` и состояние задачи health watch. При выключенной Windows эта проверка тоже остановлена. Пустой список `active` имеет смысл только при свежей отметке. |
 | Нет SSH или синхронизация прервалась | Откройте проверенную копию без `-Sync`, проверьте её дату. Если она устарела, перейдите на рабочий профиль. После восстановления связи повторите синхронизацию. |
 | Ошибка хеша или типов | Не редактируйте `current.json`. Сверьте версии DuckDB, проверьте место и журнал ошибки. При конфликте используйте `./scripts/use_topton.ps1 -Sync -Folder F:\moex-topton-reader-new` с новым пустым каталогом. |

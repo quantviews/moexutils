@@ -1,4 +1,4 @@
-"""Independent local check of the nightly writer and verified hourly delivery."""
+"""Independent local check of the nightly writer and verified event delivery."""
 import argparse
 from datetime import datetime, timedelta
 import hashlib
@@ -47,8 +47,11 @@ def accepted(base):
 
 
 def freshness(stamp, record, now):
-    if not timedelta() <= now - stamp <= timedelta(minutes=90):
-        return {'delivery': 'Нет свежей сводки более 90 минут. Проверить Worker, SSH и financial-delivery в Prefect.'}
+    local = stamp.astimezone(MSK)
+    slots = [local.replace(hour=h, minute=15, second=0, microsecond=0) for h in (1, 19)]
+    next_slot = next((t for t in slots if t > local), slots[0] + timedelta(days=1))
+    if not stamp <= now <= next_slot + timedelta(minutes=45):
+        return {'delivery': 'Нет подтверждения контрольной доставки. Проверить Worker, SSH и financial-delivery в Prefect.'}
     lake = record['details']['lake']
     qc = lake['latest_quality']
     issues = {}
