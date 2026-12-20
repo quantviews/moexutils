@@ -1,0 +1,12 @@
+[Unit]
+Description=Wake moex-shadow-direct on input changes
+
+[Path]
+PathChanged=/data/moex/private-inputs/latest.json
+PathChanged=/data/moex/ops/published.json
+PathChanged=/data/moex/ops/refresh.json
+PathChanged=/data/moex/transition/mxi-shadow
+Unit=moex-shadow-direct.service
+
+[Install]
+WantedBy=default.target

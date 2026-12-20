@@ -2,7 +2,7 @@
 Description=Deliver changed shadow inputs without publishing to the live feed
 
 [Timer]
-OnCalendar=*-*-* *:47:00 Europe/Moscow
+OnCalendar=*-*-* 01,19:47:00 Europe/Moscow
 Persistent=true
 Unit=moex-shadow-direct.service
 

@@ -23,7 +23,9 @@ def test_quality_and_age():
     rows = [dict(table=t, status='observed', last='2026-12-11') for t in ('stocks_adjusted', 'indexes', 'bonds', 'futures')]
     record = dict(details=dict(lake=dict(latest_quality=qc, datasets=rows)))
     assert not watch.freshness(NOW, record, NOW)
-    assert 'delivery' in watch.freshness(NOW, record, NOW + timedelta(minutes=91))
+    assert not watch.freshness(NOW, record, NOW + timedelta(minutes=91))
+    assert not watch.freshness(NOW, record, NOW + timedelta(hours=6))
+    assert 'delivery' in watch.freshness(NOW, record, NOW + timedelta(hours=6, seconds=1))
     qc['findings'].append(dict(check='bonds_stale'))
     assert list(watch.freshness(NOW, record, NOW)) == ['data:bonds_stale']
 
