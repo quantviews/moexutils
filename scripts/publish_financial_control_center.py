@@ -19,7 +19,8 @@ base=pathlib.Path.home()/'control-center'
 stage=base/'incoming'/sys.argv[1]
 sys.path.insert(0,str(base/'current'))
 from financial import load
-rows,observed=load(stage)
+from refresh import trusted_projects
+rows,observed=load(stage,*trusted_projects(base))
 lock=(base/'install.lock').open('a')
 fcntl.flock(lock,fcntl.LOCK_EX)
 dest=base/'feeds/financial-analytics'
@@ -65,6 +66,26 @@ def release(folder):
     return pointer_bytes, ref, payload
 
 
+def inventory_at_main(folder):
+    """Both files must come from one immutable commit, never a developer checkout."""
+    def raw(endpoint):
+        return subprocess.run(
+            ['gh', 'api', '--hostname', 'github.com', '-H', 'Accept: application/vnd.github.raw+json',
+             'repos/quantviews/infrastructure/' + endpoint],
+            check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=30
+        ).stdout
+
+    commit = json.loads(raw('git/ref/heads/main'))['object']['sha']
+    if not re.fullmatch('[0-9a-f]{40}', commit):
+        raise ValueError('Invalid Infrastructure revision')
+    for name in ('projects.yaml', 'datasets.yaml'):
+        payload = raw(f'contents/inventory/{name}?ref={commit}')
+        records = json.loads(payload)
+        if not isinstance(records, list) or not records:
+            raise ValueError('Invalid Infrastructure inventory')
+        (folder/name).write_bytes(payload)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--host', default='soyo')
@@ -85,16 +106,19 @@ def main():
             import fcntl
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         if not args.existing:
-            checked([sys.executable, '-m', 'moexutils.control_center', '--output', str(args.output)], cwd=root)
+            with tempfile.TemporaryDirectory() as work:
+                inventory_at_main(Path(work))
+                checked([sys.executable, '-m', 'moexutils.control_center', '--inventory-root', work,
+                         '--output', str(args.output)], cwd=root)
         pointer, ref, payload = release(args.output)
         token = 'financial-' + uuid.uuid4().hex
-        ssh = ['ssh', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=10', args.host]
+        ssh = ['ssh', '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes', '-o', 'ConnectTimeout=10', args.host]
         checked(ssh + [f'umask 077; mkdir -p ~/control-center/incoming/{token}'])
         with tempfile.TemporaryDirectory() as work:
             stage = Path(work)
             (stage/'latest.json').write_bytes(pointer)
             (stage/ref).write_bytes(payload)
-            checked(['scp', '-q', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=10',
+            checked(['scp', '-q', '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes', '-o', 'ConnectTimeout=10',
                      str(stage/ref), str(stage/'latest.json'),
                      f'{args.host}:control-center/incoming/{token}/'])
         receipt = json.loads(checked(ssh + [f'python3 - {token}'], input=REMOTE))
