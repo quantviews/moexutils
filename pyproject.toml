@@ -13,6 +13,8 @@ dependencies = [
     "requests>=2.32.2",
     "truststore>=0.10; sys_platform == 'win32'",
     "tzdata",
+    # DuckDB uses pytz when fetching TIMESTAMPTZ values as Python datetimes.
+    "pytz",
     # Keep Arrow on the tested NumPy 1.x-compatible release line.
     "pyarrow>=19,<22,!=20.*",
     "openpyxl",
