@@ -8,6 +8,7 @@ from pathlib import Path
 
 from prefect import flow
 from prefect.runtime import flow_run
+from prefect.artifacts import create_table_artifact
 
 from moexutils.soyo_worker import ROOT
 
@@ -53,4 +54,11 @@ def deliver():
     temp = OUTPUT / f'{flow_run.id}.tmp'
     temp.write_text(json.dumps(receipt, indent=2), encoding='utf-8')
     os.replace(temp, OUTPUT/'prefect-acceptance.json')
+    # This is an observation of an accepted release. Never repeat a delivery on telemetry failure.
+    try:
+        create_table_artifact(key='moex-delivery-v1', table=[
+            dict(schema=1, scope='delivery', release=digest, projects=6)])
+    except Exception:
+        import logging
+        logging.getLogger(__name__).warning('SOYO accepted the release, Prefect receipt unavailable')
     return receipt['projects']
