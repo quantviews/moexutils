@@ -42,8 +42,13 @@ previous = json.loads((run.parent/'published.json').read_bytes())
 if int(previous['version']) != int((run/'before').read_text().splitlines()[-1]):
     raise SystemExit('Verify the prior backup before advancing the market')
 PY
+div_args=()
+if [[ -d "$OPS/dividend-reserve" ]]; then
+    python "$OPS/shadow_dividends.py" "$OPS/dividend-reserve" "$MARKET/finance" "$run"
+    div_args=(--div-folder "$run/dividends")
+fi
 (set -C; echo "$run" > "$OPS/refresh.pending")
-timeout 2700 python -u update_data.py --no-maintenance > "$run/update.log" 2>&1
+timeout 2700 python -u update_data.py --no-maintenance "${div_args[@]}" > "$run/update.log" 2>&1
 python "$MARKET/compare_lake.py" "$run/actual.json"
 python - "$run" <<'PY'
 import hashlib,json,sys
@@ -69,6 +74,10 @@ if (warnings or status not in ('ok','issues') or len(set(dates.values())) != 1
 doc = dict(snapshot=actual['version'], periods=dates, status=status, issues=issues,
            verified_at=datetime.now(timezone.utc).isoformat(),
            fingerprint=hashlib.sha256((run/'actual.json').read_bytes()).hexdigest())
+if (run/'dividend-input.json').exists():
+    dividends = json.loads((run/'dividend-input.json').read_bytes())
+    doc['dividends'] = dict(version=dividends['run_id'], count=len(dividends['accepted']),
+                            receipt=hashlib.sha256((run/'dividend-input.json').read_bytes()).hexdigest())
 (run/'verified.json').write_text(json.dumps(doc))
 (run/'latest.tmp').write_text(json.dumps(doc))
 (run/'latest.tmp').replace(run.parent/'refresh.json')
