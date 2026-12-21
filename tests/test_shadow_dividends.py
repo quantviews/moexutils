@@ -41,6 +41,30 @@ def test_isolated_reviewed_projection(release):
     assert (finance / "dividends/data/ABC.csv").read_text().endswith("Q4,9")
 
 
+@pytest.mark.parametrize("error", ["none", "wrong_hash", "wrong_amount", "duplicate"])
+def test_pinned_correction_before_additions(release, error):
+    root, finance, run, review = release
+    src = finance / "dividends/data/ABC.csv"
+    expected = run / "corrected.csv"
+    expected.write_text("closing_date,year,period_type,dividend_value\n2025-01-02,2024,H1,8\n")
+    correction = dict(ticker="ABC", closing_date="2025-01-02", year=2024, currency="RUB",
+                      source_url="https://example.org/report", status="approved",
+                      source_sha256="a"*64, previous_period_type="Q4", period_type="H1",
+                      previous_value="7" if error == "wrong_amount" else "9",
+                      dividend_value="8", before_sha256=sha(src),
+                      after_sha256=sha(src if error == "wrong_hash" else expected))
+    review["corrections"] = [correction] * (2 if error == "duplicate" else 1)
+    (root / "review.json").write_text(json.dumps(review))
+    if error == "none":
+        build(root, finance, run)
+        assert (run / "dividends/ABC.csv").read_text().splitlines()[1] == "2025-01-02,2024,H1,8"
+    else:
+        with pytest.raises(ValueError):
+            build(root, finance, run)
+        assert not (run / "dividend-input.json").exists()
+    assert sha(src) == correction["before_sha256"]
+
+
 @pytest.mark.parametrize("error", ["repeat", "existing", "supplement", "amount", "tamper", "reference"])
 def test_invalid_reserve_cannot_start_update(release, error):
     root, finance, run, review = release

@@ -18,6 +18,38 @@ def read(path):
     return json.loads(path.read_bytes())
 
 
+def correct_projection(output, change, occupied):
+    """Replace one reviewed row of the staged CSV, preserving the frozen reference."""
+    ticker, day = change["ticker"], change["closing_date"]
+    key = ticker, day
+    if (not re.fullmatch("[A-Z0-9]+", ticker) or key in occupied
+            or change["currency"] != "RUB" or change["status"] != "approved"
+            or not change["source_url"].startswith("https://")
+            or not re.fullmatch("[0-9a-f]{64}", change["source_sha256"])):
+        raise ValueError(f"Unverified correction {key}")
+    path = output / (ticker + ".csv")
+    if sha(path) != change["before_sha256"]:
+        raise ValueError(f"Changed reference {key}")
+    with path.open(encoding="utf-8-sig", newline="") as stream:
+        rows = list(csv.reader(stream))
+    matches = [r for r in rows if r and r[0] == day]
+    if len(matches) != 1 or len(matches[0]) != 4:
+        raise ValueError(f"Ambiguous correction {key}")
+    row = matches[0]
+    value = Decimal(change["dividend_value"])
+    if (row[1:3] != [str(change["year"]), change["previous_period_type"]]
+            or Decimal(row[3]) != Decimal(change["previous_value"])
+            or not value.is_finite() or value <= 0):
+        raise ValueError(f"Unexpected correction input {key}")
+    row[2:] = [change["period_type"], change["dividend_value"]]
+    ending = "\r\n" if b"\r\n" in path.read_bytes() else "\n"
+    with path.open("w", encoding="utf-8", newline="") as stream:
+        csv.writer(stream, lineterminator=ending).writerows(rows)
+    if sha(path) != change["after_sha256"]:
+        raise ValueError(f"Unexpected correction output {key}")
+    occupied.add(key)
+
+
 def build(root, finance, run):
     review = read(root / "review.json")
     rid = review["run_id"]
@@ -51,6 +83,8 @@ def build(root, finance, run):
         shutil.copyfile(path, output / path.name)
     with (source / "supplements.csv").open(encoding="utf-8-sig") as f:
         occupied = {(r["ticker"], r["closing_date"]) for r in csv.DictReader(f)}
+    for change in review.get("corrections", []):
+        correct_projection(output, change, occupied)
     for event in review["accepted"]:
         ticker, day = event["ticker"], event["closing_date"]
         value = Decimal(event["amount_rub"])
