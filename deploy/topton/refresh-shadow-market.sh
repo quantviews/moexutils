@@ -11,6 +11,16 @@ flock -n 8
 exec 9>"$OPS/backup.lock"
 flock -n 9
 test ! -e "$base/pending-shadow.json"
+period=
+export PYTHONDONTWRITEBYTECODE=1 POLARS_MAX_THREADS=4 OPENBLAS_NUM_THREADS=2
+export PATH="$base/env/bin:$PATH"
+if [[ ${1:-} == --recheck-bond ]]; then
+    period=${2:?closed session required}
+    run=$(cat "$OPS/refresh.pending")
+    [[ "$run" =~ ^/data/moex/ops/refresh[.][a-zA-Z0-9]{8}$ && "$(realpath -e "$run")" == "$run" ]]
+    test ! -e "$run/completed"
+    test "$(tail -1 "$run/before")" = "$(python -c 'import json;print(json.load(open("/data/moex/ops/published.json"))["version"])')"
+else
 test ! -e "$OPS/refresh.pending"
 if [[ ${1:-} == --daily ]]; then
     if [[ -s "$OPS/refresh.json" ]] && python - "$OPS/refresh.json" <<'PY'
@@ -27,8 +37,6 @@ PY
     # A persistent timer can wake up mid-session. Do not mix intraday bars with closes.
     [[ $(date +%H) < 09 ]] || { echo 'Outside overnight window' >&2; exit 1; }
 fi
-export PYTHONDONTWRITEBYTECODE=1 POLARS_MAX_THREADS=4 OPENBLAS_NUM_THREADS=2
-export PATH="$base/env/bin:$PATH"
 run=$(mktemp -d "$OPS/refresh.XXXXXXXX")
 echo "$run"
 export MOEX_SERIES_CAPTURE="$run/series" MOEX_BACKUP_DIR="$run/dumps"
@@ -49,8 +57,9 @@ if [[ -d "$OPS/dividend-reserve" ]]; then
 fi
 (set -C; echo "$run" > "$OPS/refresh.pending")
 timeout 2700 python -u update_data.py --no-maintenance "${div_args[@]}" > "$run/update.log" 2>&1
+fi
 python "$MARKET/compare_lake.py" "$run/actual.json"
-python - "$run" <<'PY'
+python - "$run" "$period" <<'PY'
 import hashlib,json,sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -68,12 +77,21 @@ with lake.session(read_only=True, initialize_if_missing=False) as con:
     status,issues,warnings = con.execute("select status,issues,warnings from lake.update_runs where mode='update' order by run_id desc limit 1").fetchone()
     dates = {t:str(con.execute(f'select max(date) from lake.{t}').fetchone()[0])
              for t in ('stocks_adjusted','bonds','futures','indexes')}
-if (warnings or status not in ('ok','issues') or len(set(dates.values())) != 1
+recovery = None
+if sys.argv[2]:
+    sys.path.append(str(run.parent))
+    from recheck_bond import recheck
+    recovery = recheck(run, sys.argv[2], actual, dates, status, warnings)
+elif warnings or status not in ('ok','issues'):
+    raise SystemExit('Nightly update failed')
+if (len(set(dates.values())) != 1
         or dates['indexes'] >= str(datetime.now().date()) or len(actual['findings']) != issues):
     raise SystemExit('Incomplete market or failed update')
-doc = dict(snapshot=actual['version'], periods=dates, status=status, issues=issues,
+doc = dict(snapshot=actual['version'], periods=dates, status='issues' if recovery else status, issues=issues,
            verified_at=datetime.now(timezone.utc).isoformat(),
            fingerprint=hashlib.sha256((run/'actual.json').read_bytes()).hexdigest())
+if recovery:
+    doc['recovery'] = recovery
 if (run/'dividend-input.json').exists():
     dividends = json.loads((run/'dividend-input.json').read_bytes())
     doc['dividends'] = dict(version=dividends['run_id'], count=len(dividends['accepted']),
