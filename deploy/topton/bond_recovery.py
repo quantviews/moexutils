@@ -315,6 +315,17 @@ def exclusive():
         yield
 
 
+def activation_baseline(ops, ref, doc):
+    """Only the exact previously restored manual pair may survive activation."""
+    flag = ops/'enable-bond-recovery'
+    recovery = ref.get('recovery') or {}
+    return (flag.is_file() and not recovery.get('automatic') and recovery.get('reason') == 'bond_size'
+            and 0 < recovery.get('previous_snapshot', 0) < ref['snapshot'] and matches(doc, ref)
+            and not (ops/'bond-recovery.json').exists() and not (ops/'refresh.pending').exists()
+            and flag.read_text().split() == [digest(ops/'refresh.json'), digest(ops/'published.json')]
+            and read(ops/'refresh.json') == ref and read(ops/'published.json') == doc)
+
+
 def cycle():
     require((OPS/'enable-bond-recovery').is_file(), 'automatic recovery disabled')
     state = read(receipt()) if receipt().exists() else None
@@ -325,6 +336,11 @@ def cycle():
             emit(state, 'reconciliation_failed', 'session changed')
         require(state['status'] == 'backup_verified', 'unresolved previous session')
         save(OPS/('bond-recovery-' + state['day'] + '.json'), state)
+    if not state and (OPS/'refresh.json').is_file():
+        ref = read(OPS/'refresh.json')
+        if (datetime.fromisoformat(ref['verified_at']).astimezone(MSK).date() == now().date()
+                and activation_baseline(OPS, ref, read(OPS/'published.json'))):
+            return 0
     result = call('bash', OPS/'refresh-shadow-market.sh', '--daily')
     if result.returncode:
         if receipt().exists() and read(receipt())['day'] == now().date().isoformat():

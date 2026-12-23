@@ -253,3 +253,31 @@ def test_reject_bypassed_recheck(incident):
     with pytest.raises(ValueError, match='reserved'):
         br.cycle()
     assert br.read(br.receipt())['status'] == 'reconciliation_failed'
+
+
+def test_activation_pins_only_previously_verified_manual_pair(tmp_path, monkeypatch):
+    monkeypatch.setattr(br, 'OPS', tmp_path)
+    monkeypatch.setattr(market_dag, 'OPS', tmp_path)
+    monkeypatch.setattr(br, 'call', lambda *a, **k: pytest.fail('must not republish'))
+    ref = dict(snapshot=12, fingerprint='a'*64, status='issues', issues=9, verified_at=br.now().isoformat(),
+               periods=dict.fromkeys(br.TABLES, '2026-12-22'),
+               recovery=dict(reason='bond_size', previous_snapshot=10))
+    doc = dict(snapshot='b'*64, version=12, fingerprint='a'*64, verified_at=ref['verified_at'])
+    br.save(tmp_path/'refresh.json', ref)
+    br.save(tmp_path/'published.json', doc)
+    flag = tmp_path/'enable-bond-recovery'
+    flag.write_text(br.digest(tmp_path/'refresh.json') + ' ' + br.digest(tmp_path/'published.json'))
+    stamp = dict(version=12, fingerprint='a'*64)
+    assert market_dag.backup(stamp)['backup'] == doc['snapshot']
+    assert br.cycle() == 0
+    br.save(tmp_path/'published.json', dict(doc, snapshot='c'*64))
+    with pytest.raises(FileNotFoundError):
+        market_dag.backup(stamp)
+    ref['recovery']['automatic'] = True
+    br.save(tmp_path/'refresh.json', ref)
+    flag.write_text(br.digest(tmp_path/'refresh.json') + ' ' + br.digest(tmp_path/'published.json'))
+    with pytest.raises(FileNotFoundError):
+        market_dag.backup(stamp)
+    flag.rename(tmp_path/'paused')
+    with pytest.raises(FileNotFoundError):
+        market_dag.backup(stamp)

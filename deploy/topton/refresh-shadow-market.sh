@@ -103,6 +103,8 @@ if sys.argv[2]:
     validate()
     try:
         recovery = recheck(run, sys.argv[2], actual, dates, status, warnings)
+        if os.environ.get('MOEX_AUTO_BOND') == '1':
+            recovery['automatic'] = True
     except Unconfirmed as exc:
         validate()
         print(str(exc), file=sys.stderr)
