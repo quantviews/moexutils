@@ -10,10 +10,6 @@ import subprocess
 import sys
 import time
 
-try:
-    from .recheck_bond import failed_bond
-except ImportError:
-    from recheck_bond import failed_bond
 
 OPS = Path('/data/moex/ops')
 MSK = timezone(timedelta(hours=3))
@@ -83,6 +79,15 @@ def inputs(run):
     require(any(p.suffix == '.dump' for p in files), 'missing dump')
     require(not any(p.is_symlink() for p in files), 'unexpected link')
     return {str(p.relative_to(run)): digest(p) for p in files}
+
+
+def failed_bond(log):
+    # The read-only event handler has no producer modules.
+    if __package__:
+        from . import recheck_bond
+    else:
+        import recheck_bond
+    return recheck_bond.failed_bond(log)
 
 
 def identity(run, actual, dates, latest):

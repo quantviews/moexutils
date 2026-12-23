@@ -255,6 +255,15 @@ def test_reject_bypassed_recheck(incident):
     assert br.read(br.receipt())['status'] == 'reconciliation_failed'
 
 
+def test_isolated_event_import(tmp_path):
+    for module in (br, market_dag):
+        path = Path(module.__file__)
+        (tmp_path/path.name).write_bytes(path.read_bytes())
+    subprocess.run([sys.executable, '-I', '-c',
+                    "import sys; sys.path.insert(0, '.'); import market_dag; "
+                    "from bond_recovery import verified, activation_baseline"], cwd=tmp_path, check=True)
+
+
 def test_activation_pins_only_previously_verified_manual_pair(tmp_path, monkeypatch):
     monkeypatch.setattr(br, 'OPS', tmp_path)
     monkeypatch.setattr(market_dag, 'OPS', tmp_path)
