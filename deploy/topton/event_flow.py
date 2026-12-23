@@ -9,7 +9,7 @@ from prefect import flow
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-import market_dag as dag
+import market_dag as dag  # noqa: E402  (deployment path above)
 
 
 @flow(name='moex-market-shadow-dag', persist_result=False, retries=0)
