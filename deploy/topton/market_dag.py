@@ -41,6 +41,13 @@ def backup(stamp):
     require(doc['version'] == stamp['version'] and doc['fingerprint'] == stamp['fingerprint'])
     require(digest(doc['snapshot']) and datetime.fromisoformat(doc['verified_at']) >=
             datetime.fromisoformat(read(OPS/'refresh.json')['verified_at']))
+    ref = read(OPS/'refresh.json')
+    if ref.get('recovery') and ((OPS/'enable-bond-recovery').exists() or (OPS/'bond-recovery.json').exists()):
+        try:
+            from .bond_recovery import verified
+        except ImportError:
+            from bond_recovery import verified
+        require(verified(read(OPS/'bond-recovery.json'), ref, doc))
     return dict(stamp, backup=doc['snapshot'])
 
 

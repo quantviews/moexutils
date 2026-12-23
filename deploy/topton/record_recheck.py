@@ -66,6 +66,12 @@ def main():
     print('QC verified', count, flush=True)
     if sys.argv[2:] != ['--record']:
         return
+    if os.environ.get('MOEX_AUTO_BOND') == '1':
+        from bond_recovery import accepted, receipt
+        state = read(receipt())
+        check((ops/'enable-bond-recovery').is_file() and accepted(state) == ref
+              and datetime.now().hour < 9 and state['day'] == str(datetime.now().date())
+              and state['proofs'] == [{k: backup[k] for k in ('snapshot', 'version', 'fingerprint')}])
     audit = run/'recheck'
     audit.mkdir()
     with (ops/'refresh.pending').open('x') as pending:

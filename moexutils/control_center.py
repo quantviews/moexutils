@@ -283,6 +283,33 @@ def portfolio_details(root, workspace=None):
                 limitations=['Portfolio amounts, positions, account identifiers and credentials are not exported'])
 
 
+def shadow_reconciliation(path):
+    """Allow-list the last incident, without exporting run paths or NAS identifiers."""
+    data = json.loads(Path(path).read_bytes())
+    allowed = {'update_failed', 'waiting_for_reconciliation', 'reconciliation_failed',
+               'recovered', 'backup_failed', 'backup_verified'}
+    events = data['events']
+    if (not events or data['status'] != events[-1]['status']
+            or any(e['status'] not in allowed or e['stage'] not in
+                   ('reconcile', 'prepare', 'publish', 'restore', 'record_qc', 'complete') for e in events)
+            or data['original'] not in ('update_failed', 'bond_size')
+            or not re.fullmatch('[a-f0-9]{64}', data['run_id'])):
+        raise ValueError('Invalid recovery status')
+    def stamp(value):
+        d = datetime.fromisoformat(value)
+        if d.tzinfo is None:
+            raise ValueError('Missing recovery timezone')
+        return d.astimezone(MSK).isoformat()
+
+    return dict(scope='shadow', session=datetime.fromisoformat(data['day']).date().isoformat(),
+                period=datetime.fromisoformat(data['period']).date().isoformat() if data.get('period') else None,
+                original=data['original'], run_id=data['run_id'], status=data['status'],
+                attempts=[stamp(a['started']) for a in data['attempts']],
+                history=[dict(status=e['status'], stage=e['stage'], at=stamp(e['at']),
+                              version=int(e['version']) if e.get('version') else None) for e in events],
+                consumer='unverified')
+
+
 def collect(inventory_root, finance_root, research_root, data_root, portfolio_root, *,
             with_lake=True, mxi_archive=None):
     projects, datasets = read(inventory_root/'projects.yaml'), read(inventory_root/'datasets.yaml')
@@ -445,6 +472,11 @@ def collect(inventory_root, finance_root, research_root, data_root, portfolio_ro
             local = Path(os.environ.get('LOCALAPPDATA') or Path.home()/'AppData/Local')
             nas_health.attach(record, local/'Quantviews/MoexBackup/latest.json',
                               tasks, datetime.now(MSK))
+        if name == 'moexutils' and os.environ.get('MOEX_SHADOW_RECOVERY'):
+            try:
+                record['details']['last_shadow_reconciliation'] = shadow_reconciliation(os.environ['MOEX_SHADOW_RECOVERY'])
+            except (OSError, KeyError, ValueError, TypeError, IndexError, AttributeError):
+                record['errors'].append('shadow_reconciliation_unavailable')
         records.append(record)
     return dict(schema_version=1, source_id='financial_analytics', audience='owner', zone_id='zone-personal',
                 generated_at=now(), infrastructure_version=sha(inventory_root/'projects.yaml'), records=records)
