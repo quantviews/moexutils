@@ -62,7 +62,7 @@
 
 1. Сохранить предыдущие файлы. На SOYO установить совместимые `accept_shadow.py`
    и `shadow_time.py` только в теневой приёмник. На TOPTON установить эти же файлы,
-   `direct_shadow.py`, `session_shadow.py`, `mxi_landing.py` в transition, обновить
+   `direct_shadow.py`, `receipt_recovery.py`, `session_shadow.py`, `mxi_landing.py` в transition, обновить
    `control_center.py` в окружении выпуска, `lake.py` в обоих теневых окружениях.
    Для записи ответов ISS нужен `options.py` с MOEX_SERIES_CAPTURE.
 2. Установить `refresh-shadow-market.sh` и `market-backup.sh` в ops. Наличие
@@ -227,12 +227,14 @@ signal_recorded на день. Пересчёт сигналов и отправ
    Изменение любого из этих входов запускает preview и теневую проверку.
    Для обновления дат нужны новые подписанные хешами материалы MXI в release.
    Пропущенные решения не создаются. При отсутствии изменений нет публикации.
-   После ошибки pending-shadow.json сохраняет точную пару для следующей попытки.
+   После ошибки pending-shadow.json сохраняет исходную редакцию. Повторно
+   проверяется сохранённый ответ. Если его нет, требуется независимая
+   [проверка квитанции](shadow-receipt-recovery.md) без повторной отправки.
    Квитанции сохраняются в /data/moex/transition/delivered-shadow.json.
 
 Обе службы работают в пользовательском systemd TOPTON с linger.
 Таймеры действуют независимо от домашнего ПК. На TOPTON в /data/moex/transition
-нужны private_inputs.py, private_cycle.py, direct_shadow.py и сценарии проверки
+нужны private_inputs.py, private_cycle.py, direct_shadow.py, receipt_recovery.py и сценарии проверки
 сессий из этого каталога исходников. Установить одноимённые service и timer
 в ~/.config/systemd/user, проверить через systemd-analyze --user verify.
 На SOYO для отдельного ключа delivery-key разрешён только источник TOPTON

@@ -18,6 +18,44 @@ def local(stamp):
     return dt.datetime.fromisoformat(stamp).astimezone(MSK)
 
 
+def catchup(*, session, previous, previous_version, calendars, observed, refresh, published,
+            restored, delivery, receiver):
+    """Additional operator check, independent of scheduler and alert state.
+
+    observed contains the distinct dates read from the isolated restored snapshot.
+    calendars contains the independently confirmed dates after previous through the target.
+    """
+    tables = {'stocks_adjusted', 'indexes', 'bonds', 'futures'}
+    if set(calendars) != tables or set(observed) != tables or any(not days for days in calendars.values()):
+        raise ValueError('Missing session calendar or series')
+    sid = refresh['snapshot']
+    targets = {t: max(calendars[t]) for t in tables}
+    if (len(set(targets.values())) != 1 or refresh['periods'] != targets
+            or not all(previous < d < session for dates in calendars.values() for d in dates)):
+        raise ValueError('Unconfirmed closing periods')
+    missing = {t: sorted(set(calendars[t]) - set(observed[t])) for t in tables}
+    proof = delivery['receipt']
+    actual = restored['actual']
+    if (sid <= previous_version or restored['returncode'] != 0
+            or 'Verified ' + published['snapshot'] not in restored['log'].splitlines()
+            or hashlib.sha256(actual).hexdigest() != refresh['fingerprint']
+            or json.loads(actual)['version'] != sid or actual != restored['expected']
+            or published['version'] != sid or published['fingerprint'] != refresh['fingerprint']
+            or restored['snapshot'] != published['snapshot']
+            or delivery['snapshot'] != sid or delivery['backup'] != published['snapshot']
+            or delivery['session'] != session or delivery['market_period'] != targets['indexes']
+            or delivery['market_aligned'] is not True or delivery['production_approved'] is not False
+            or len(delivery['components']) != 6 or proof['projects'] != 6 or proof['shadow_only'] is not True
+            or proof['session'] != session or proof['snapshot'] != sid
+            or any(proof[k] != receiver[k] for k in ('session', 'snapshot', 'sha256', 'received_at',
+                                                      'projects', 'shadow_only'))
+            or local(refresh['verified_at']).date().isoformat() != session
+            or not local(refresh['verified_at']) <= local(published['prepared_at'])
+            <= local(published['verified_at']) <= local(proof['received_at'])):
+        raise ValueError('Wrong restore or delivery evidence')
+    return dict(missing=missing, complete=not any(missing.values()))
+
+
 def check(base, day, period, receipt):
     ops = base/'ops'
     transition = base/'transition'
