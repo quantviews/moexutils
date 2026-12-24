@@ -49,6 +49,10 @@ def test_requires_matching_night_receipt_and_clean_quality(tmp_path, night):
         result = cycles.check(tmp_path, day, period, receipt)
         assert result['technical_ok']
         assert result['accepted'] == (issues == 0)
+    stale = cycles.check(tmp_path, '2026-12-23', period, receipt)
+    assert stale['quality_status'] == 'no_current_release' and stale['snapshot_day'] == day
+    for gate in ('periods', 'quality', 'registries', 'backup', 'delivery', 'refreshed'):
+        assert not stale['gates'][gate]
     (tmp_path/'transition'/'pending-shadow.json').touch()
     gates = cycles.check(tmp_path, day, '2026-12-20', receipt)['gates']
     assert not gates['periods'] and not gates['delivery'] and not gates['clear']

@@ -182,26 +182,29 @@ def check(base, day, period, receipt):
         '--since', '@'+str(int(start.timestamp())), '--until', '@'+str(int(start.timestamp())+14400),
         '-o', 'json'], text=True)
     messages = [json.loads(row)['MESSAGE'] for row in journal.splitlines()]
+    current = local(latest['verified_at']).date() == start.date()
     gates = dict(
         service=sum(m.startswith('Finished ') for m in messages) == 1
                 and not any('Failed' in m for m in messages),
         installed=installation(base, receipt),
-        refreshed=bool(log) and local(latest['verified_at']).date() == start.date(),
+        refreshed=current and bool(log),
         on_time=start <= local(latest['verified_at']) < start + dt.timedelta(hours=4),
-        periods=len(latest['periods']) == 4 and set(latest['periods'].values()) == {period},
-        registries=registry_checks(log, recovery),
-        backup=published['version'] == sid and published['fingerprint'] == latest['fingerprint']
+        periods=current and len(latest['periods']) == 4 and set(latest['periods'].values()) == {period},
+        registries=current and registry_checks(log, recovery),
+        backup=current and local(published['verified_at']).date() == start.date()
+               and published['version'] == sid and published['fingerprint'] == latest['fingerprint']
                and local(published['verified_at']) >= local(latest['verified_at'])
                and any(json.loads(line).get('snapshot_id') == published['snapshot']
                        for line in (ops/'backup.ndjson').read_text().splitlines()),
         clear=not (ops/'refresh.pending').exists() and not (transition/'pending-shadow.json').exists(),
-        delivery=any(doc['receipt']['sha256'] == digest and doc['market_aligned'] is True
+        delivery=current and any(doc['receipt']['sha256'] == digest and doc['market_aligned'] is True
                      and doc['market_period'] == period for doc in receipts),
-        quality=latest['status'] == 'ok' and latest['issues'] == 0,
+        quality=current and latest['status'] == 'ok' and latest['issues'] == 0,
     )
     technical = all(ok for name, ok in gates.items() if name != 'quality')
     return dict(day=day, snapshot=sid, backup=published['snapshot'], issues=latest['issues'],
-                technical_ok=technical, quality_status=latest['status'],
+                technical_ok=technical, quality_status=latest['status'] if current else 'no_current_release',
+                snapshot_day=local(latest['verified_at']).date().isoformat(),
                 recovery_verified=recovery and gates['refreshed'] and gates['registries'],
                 gates=gates, accepted=all(gates.values()), receipts=[r['receipt']['sha256'] for r in receipts],
                 delivery_sha256=digest, production_approved=False)
