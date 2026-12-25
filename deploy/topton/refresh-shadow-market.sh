@@ -37,9 +37,8 @@ PY
     # A persistent timer can wake up mid-session. Do not mix intraday bars with closes.
     [[ $(date +%H) < 09 ]] || { echo 'Outside overnight window' >&2; exit 1; }
 fi
-# No pending marker or partial market writes on an upstream access restriction.
-# A later scheduled attempt will retry the same dates using load_state.
-timeout 300 python -c 'from moexutils.refdata import preflight; preflight()'
+# Keep the normal loader and cursor. Only the shadow writer can isolate explicit access denial.
+export MOEX_SHADOW_REFERENCE=1
 run=$(mktemp -d "$OPS/refresh.XXXXXXXX")
 echo "$run"
 export MOEX_SERIES_CAPTURE="$run/series" MOEX_BACKUP_DIR="$run/dumps"
@@ -121,6 +120,9 @@ if (len(set(dates.values())) != 1
 doc = dict(snapshot=actual['version'], periods=dates, status='issues' if recovery else status, issues=issues,
            verified_at=datetime.now(timezone.utc).isoformat(),
            fingerprint=hashlib.sha256((run/'actual.json').read_bytes()).hexdigest())
+if ['refdata_stale', 'stock_refdata'] in actual['findings']:
+    from moexutils import refdata
+    doc['reference'] = refdata.restrictions(refdata._processed_until(), dates['indexes'])
 if recovery:
     doc['recovery'] = recovery
 if (run/'dividend-input.json').exists():
