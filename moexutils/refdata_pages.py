@@ -7,6 +7,8 @@ existence/content of the 14 advertised but unavailable records.
 """
 import datetime as dt
 import gzip
+import html
+import re
 import hashlib
 import json
 import logging
@@ -47,6 +49,7 @@ class Capture:
             # ISS sometimes returns a bilingual subscription notice with HTTP 200.
             # Do not log response content, request headers, cookies or redirects.
             content = getattr(response, 'content', b'')[:65536].decode('utf8', errors='replace').lower()
+            content = ' '.join(html.unescape(re.sub('<[^>]*>', ' ', content)).split())
             if 'only to subscribers' in content or 'только подписчикам' in content:
                 raise AccessRestricted(f'{context}: subscription required') from None
             raise InvalidResponse(f'{context}: invalid JSON') from None

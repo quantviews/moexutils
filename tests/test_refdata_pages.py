@@ -129,6 +129,8 @@ class BadResponse(Response):
 
 
 @pytest.mark.parametrize('content', [
+    b'only&nbsp;to <a href="/orders">subscribers</a>',
+    'только <a>подписчикам</a>'.encode(),
     b'<html>The information is available only to subscribers</html>',
     'Информация доступна только подписчикам'.encode(),
 ])
