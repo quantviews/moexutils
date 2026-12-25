@@ -12,12 +12,21 @@ import json
 import logging
 from pathlib import Path
 import uuid
+import time
 
 from . import iss, lake
 
 URL=f'{iss.ISS_URL}/referencedata/engines/stock/markets/all/securities.json'
 REVIEWED_FROM=dt.date(2026,11,30)
 REVIEWED_DIFFERENCE=14
+
+
+class AccessRestricted(PermissionError):
+    """The upstream explicitly requires an entitlement."""
+
+
+class InvalidResponse(ValueError):
+    """A transient response that cannot be parsed as an ISS page."""
 
 
 class Capture:
@@ -27,8 +36,23 @@ class Capture:
 
     def get(self,url,params):
         response=self.session.get(url,params=params)
+        status = getattr(response, 'status_code', 200)
+        context = f"Reference Data {params['date']} offset={params['start']} HTTP {status}"
+        if status in (401, 403):
+            raise AccessRestricted(f'{context}: access denied')
         response.raise_for_status()
-        self.responses.append({'params':params,'response':response.json()})
+        try:
+            body = response.json()
+        except ValueError:
+            # ISS sometimes returns a bilingual subscription notice with HTTP 200.
+            # Do not log response content, request headers, cookies or redirects.
+            content = getattr(response, 'content', b'')[:65536].decode('utf8', errors='replace').lower()
+            if 'only to subscribers' in content or 'только подписчикам' in content:
+                raise AccessRestricted(f'{context}: subscription required') from None
+            raise InvalidResponse(f'{context}: invalid JSON') from None
+        if not isinstance(body, dict) or not isinstance(body.get('securities'), dict):
+            raise ValueError(f'{context}: отсутствует или поврежден блок securities')
+        self.responses.append({'params':params,'response':body})
         return response
 
 
@@ -77,6 +101,22 @@ def _verified_revision(day, columns, rows, passes, read):
 
 
 def fetch(day,session,max_pages=100,*,audit_root=None):
+    return retry_invalid(_fetch_once, day, session, max_pages, audit_root=audit_root)
+
+
+def retry_invalid(operation, *args, **kwargs):
+    # Restart the entire day so a retry never splices pages from different reads.
+    for delay in (2, 10, None):
+        try:
+            return operation(*args, **kwargs)
+        except InvalidResponse as exc:
+            if delay is None:
+                raise
+            logging.getLogger('moexutils').warning('[SOURCE] %s; retry in %ss', exc, delay)
+            time.sleep(delay)
+
+
+def _fetch_once(day, session, max_pages, *, audit_root):
     day=dt.date.fromisoformat(str(day))
     capture=Capture(session)
     try:

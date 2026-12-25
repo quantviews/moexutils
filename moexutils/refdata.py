@@ -72,6 +72,31 @@ def _last_state() -> pl.DataFrame:
     return lake.query(f"SELECT * FROM lake.{TABLE} QUALIFY row_number() OVER (PARTITION BY secid ORDER BY date DESC) = 1")
 
 
+def _pending_days(start, max_days):
+    last_day = dt.date.today() - dt.timedelta(days=1)
+    done = _processed_until()
+    if done is not None:
+        first = done + dt.timedelta(days=1)
+    else:
+        first = dt.date.fromisoformat(str(start)[:10]) if start is not None else START
+    days = [first + dt.timedelta(days=i) for i in range((last_day - first).days + 1)]
+    return [d for d in days if d.weekday() < 5][:max_days]
+
+
+def preflight():
+    """Probe missing daily slices before the shadow writer opens a new run."""
+    from .refdata_pages import Capture, retry_invalid
+    days = _pending_days(None, 2000)
+    with iss.make_session() as session:
+        for day in days:
+            # Only a readiness probe. The writer still checks every page and cursor.
+            response = retry_invalid(Capture(session).get, URL, {'date': str(day), 'start': 0})
+            page = response.json()['securities']
+            if not isinstance(page.get('data'), list) or not isinstance(page.get('columns'), list):
+                raise ValueError(f'Reference Data {day}: invalid first page')
+    return len(days)
+
+
 def update_refdata(start=None, max_days: int = 2000, session: Optional[requests.Session] = None,
                    flush_every: int = 20) -> int:
     """
@@ -80,14 +105,7 @@ def update_refdata(start=None, max_days: int = 2000, session: Optional[requests.
     останавливается, записанное сохраняется. Returns: число записанных строк.
     """
     session = session or iss.make_session()
-    last_day = dt.date.today() - dt.timedelta(days=1)
-    done = _processed_until()
-    if done is not None:
-        first = done + dt.timedelta(days=1)
-    else:
-        first = dt.date.fromisoformat(str(start)[:10]) if start is not None else START
-    days = [first + dt.timedelta(days=i) for i in range((last_day - first).days + 1)]
-    days = [d for d in days if d.weekday() < 5][:max_days]
+    days = _pending_days(start, max_days)
     if not days:
         logger.info("[INFO] Параметры бумаг: срезы актуальны")
         return 0

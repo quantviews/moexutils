@@ -37,6 +37,9 @@ PY
     # A persistent timer can wake up mid-session. Do not mix intraday bars with closes.
     [[ $(date +%H) < 09 ]] || { echo 'Outside overnight window' >&2; exit 1; }
 fi
+# No pending marker or partial market writes on an upstream access restriction.
+# A later scheduled attempt will retry the same dates using load_state.
+timeout 300 python -c 'from moexutils.refdata import preflight; preflight()'
 run=$(mktemp -d "$OPS/refresh.XXXXXXXX")
 echo "$run"
 export MOEX_SERIES_CAPTURE="$run/series" MOEX_BACKUP_DIR="$run/dumps"
