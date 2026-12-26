@@ -142,3 +142,34 @@ def test_manifest_and_registry_fail_closed(tmp_path):
     assert not cycles.registry_checks(log, False)
     assert cycles.registry_checks(log.replace('10 unresolved', '0 unresolved'), False)
     assert not cycles.registry_checks('Bond sizes: 0 confirmed, 0 unresolved\nOptions registry: saved 1/2 series, 8 contract rows', False)
+
+
+def test_transport_does_not_clear_restricted_registry_or_quality(tmp_path, night):
+    day, period, ops, run, receipt, audits, audit, *_ = night
+    data = dict(snapshot=42, verified_at=day+'T04:30:00+03:00', fingerprint='x',
+                periods=dict.fromkeys('abcd', period), status='issues', issues=1,
+                reference=dict(status='stale', through='2026-12-18', required=period,
+                               blocked=['bond_size_refresh']))
+    for path in (ops/'refresh.json', run/'verified.json'):
+        path.write_text(json.dumps(data))
+    log = """[WARN] Reference Data 2026-12-21 offset=0 HTTP 200: subscription required
+[SOURCE] Reference Data restricted; dated parameters and bond size refresh blocked
+[refdata_stale] stock_refdata: delayed
+Options registry: saved 2/2 series, 5 contract rows"""
+    (run/'update.log').write_text(log)
+    audit['market_aligned'] = False
+    path = next(audits.glob('*.json'))
+    path.write_text(json.dumps(audit))
+    result = cycles.check(tmp_path, day, period, receipt)
+    assert result['technical_ok'] and result['receipt_verified']
+    assert result['blocked_registries'] == ['bond_sizes']
+    assert not result['calendar_aligned'] and not result['accepted']
+    for broken in (log+'\nBond sizes: 0 confirmed, 1 unresolved', log.replace('2/2','1/2'),
+                   log+'\n[WARN] another problem', log.replace('subscription required','bad schema'),
+                   log.replace('refdata_stale','other')):
+        (run/'update.log').write_text(broken)
+        assert not cycles.check(tmp_path, day, period, receipt)['technical_ok']
+    (run/'update.log').write_text(log)
+    audit['market_period'] = '2026-12-18'
+    path.write_text(json.dumps(audit))
+    assert not cycles.check(tmp_path, day, period, receipt)['technical_ok']

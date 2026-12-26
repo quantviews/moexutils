@@ -99,22 +99,36 @@ def session_audit(con, data, journal, day):
     return dict(record, snapshot=sid, nightly_status=status, qc=dict(qc), market=market)
 
 
-def native_period(base, today):
-    """Return the last completed session only from a verified local morning calendar."""
-    root = base/'observations/mxi-20261024/deliveries'/str(today)
-    if not (root/'pointer.json').is_file():
-        return None
+def native_period(base, today, *, observed_at=None):
+    """Previous RFUD trade date, using only a calendar available at observation."""
+    from moexutils.mxi_extension import FIRST, LAST, calendar
+
+    cutoff = observed_at or datetime.now(MSK)
+    require(cutoff.tzinfo is not None, 'Missing observation timezone')
+    deliveries = base/'observations/mxi-20261024/deliveries'
+    anchor = today
+    if not (deliveries/str(today)/'pointer.json').is_file():
+        # No independent close on additional sessions. Never walk past a missing
+        # regular session or extrapolate beyond the reviewed exchange schedule.
+        if not FIRST <= today <= LAST:
+            return None
+        anchor = calendar(today - timedelta(days=1))[-1]
+        if anchor < FIRST or not (deliveries/str(anchor)/'pointer.json').is_file():
+            return None
+    root = deliveries/str(anchor)
     pointer = read(root/'pointer.json')
     status = read(root/'status.json')
-    calendar = root/'calendar.parquet'
-    require(pointer['session_date'] == status['session_date'] == str(today)
-            and status['published_ready'] is True and pointer['calendar_complete_through'] >= str(today)
-            and sha(calendar) == pointer['calendar']['sha256']
-            and datetime.fromisoformat(pointer['calendar']['available_at']) <= datetime.now(MSK),
+    path = root/'calendar.parquet'
+    require(pointer['session_date'] == status['session_date'] == str(anchor)
+            and status['published_ready'] is True and pointer['calendar_complete_through'] >= str(anchor)
+            and sha(path) == pointer['calendar']['sha256']
+            and datetime.fromisoformat(pointer['calendar']['available_at']) <= cutoff
+            and datetime.fromisoformat(pointer['available_at']) <= cutoff,
             'Invalid native calendar')
-    dates = pl.read_parquet(calendar)['date'].to_list()
-    require(dates == sorted(set(dates)) and today in dates and dates.index(today) > 0, 'Unknown previous session')
-    return dates[dates.index(today)-1]
+    dates = pl.read_parquet(path)['date'].to_list()
+    require(dates == sorted(set(dates)) and len(dates) > 1 and dates[-1] == anchor,
+            'Unknown previous session')
+    return dates[-2] if anchor == today else anchor
 
 
 def main():

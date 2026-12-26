@@ -140,13 +140,34 @@ def recovery_log(run, latest):
 
 def registry_checks(log, recovered):
     counts = re.findall(r'Bond sizes: [0-9]+ confirmed, ([0-9]+) unresolved', log)
+    return options_complete(log) and counts == (['1'] if recovered else ['0'])
+
+
+def options_complete(log):
     options = re.findall(r'Options registry: (.*)', log)
-    if not options or counts != (['1'] if recovered else ['0']):
+    if not options:
         return False
     saved = re.fullmatch(r'saved (\d+)/(\d+) series, \d+ contract rows', options[-1])
     if saved:
         return saved[1] == saved[2]
     return bool(re.fullmatch(r'0 pending / \d+ relevant series', options[-1]))
+
+
+def restricted_sizes(log, latest, period):
+    # Disclose the one explicitly blocked dependency. Never waive a size disagreement.
+    ref = latest.get('reference') or {}
+    return (latest.get('status') == 'issues' and latest.get('issues', 0) > 0
+            and not latest.get('recovery') and ref.get('status') == 'stale'
+            and ref.get('required') == period and bool(ref.get('through'))
+            and dt.date.fromisoformat(ref['through']) < dt.date.fromisoformat(period)
+            and 'bond_size_refresh' in ref.get('blocked', [])
+            and 'Bond size' not in log and '[ERROR]' not in log
+            and log.count('[WARN]') == 1
+            and re.search(r'\[WARN\] [^\n]*Reference Data \d{4}-\d{2}-\d{2} offset=\d+ '
+                          r'HTTP (?:200: subscription required|40[13]: access denied)', log) is not None
+            and '[SOURCE] Reference Data restricted; dated parameters and bond size refresh blocked' in log
+            and '[refdata_stale] stock_refdata:' in log
+            and options_complete(log))
 
 
 def check(base, day, period, receipt):
@@ -201,9 +222,15 @@ def check(base, day, period, receipt):
                      and doc['market_period'] == period for doc in receipts),
         quality=current and latest['status'] == 'ok' and latest['issues'] == 0,
     )
-    technical = all(ok for name, ok in gates.items() if name != 'quality')
+    delivered = current and any(doc['receipt']['sha256'] == digest
+                                and doc['market_period'] == period for doc in receipts)
+    restricted = current and restricted_sizes(log, latest, period)
+    technical = (all(ok for name, ok in gates.items() if name not in ('quality', 'registries', 'delivery'))
+                 and (gates['registries'] or restricted) and delivered)
     return dict(day=day, snapshot=sid, backup=published['snapshot'], issues=latest['issues'],
-                technical_ok=technical, quality_status=latest['status'] if current else 'no_current_release',
+                technical_ok=technical, receipt_verified=delivered,
+                calendar_aligned=gates['delivery'], blocked_registries=['bond_sizes'] if restricted else [],
+                quality_status=latest['status'] if current else 'no_current_release',
                 snapshot_day=local(latest['verified_at']).date().isoformat(),
                 recovery_verified=recovery and gates['refreshed'] and gates['registries'],
                 gates=gates, accepted=all(gates.values()), receipts=[r['receipt']['sha256'] for r in receipts],
