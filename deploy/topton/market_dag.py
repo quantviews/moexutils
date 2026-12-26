@@ -29,6 +29,7 @@ def market(period, day):
     ref = read(OPS/'refresh.json')
     require(date.fromisoformat(period) < date.fromisoformat(day))
     require(datetime.fromisoformat(ref['verified_at']).astimezone(MSK).date().isoformat() == day)
+    require(not (OPS.parent/'transition/pending-shadow.json').exists())
     require(not (OPS/'refresh.pending').exists() and ref['status'] in {'ok', 'issues', 'success'})
     require(ref['periods'] == dict.fromkeys(('stocks_adjusted', 'indexes', 'bonds', 'futures'), period))
     require(digest(ref['fingerprint']) and type(ref['snapshot']) is int and ref['snapshot'] > 0)

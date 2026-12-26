@@ -332,6 +332,7 @@ def activation_baseline(ops, ref, doc):
 
 
 def cycle():
+    require(not (OPS.parent/'transition/pending-shadow.json').exists(), 'previous shadow delivery unconfirmed')
     require((OPS/'enable-bond-recovery').is_file(), 'automatic recovery disabled')
     state = read(receipt()) if receipt().exists() else None
     if state:
@@ -346,6 +347,11 @@ def cycle():
         if (datetime.fromisoformat(ref['verified_at']).astimezone(MSK).date() == now().date()
                 and activation_baseline(OPS, ref, read(OPS/'published.json'))):
             return 0
+    # The shell repeats the window check under the writer locks.
+    if now().hour >= 9:
+        require((OPS/'refresh.json').is_file()
+                and datetime.fromisoformat(read(OPS/'refresh.json')['verified_at']).astimezone(MSK).date()
+                == now().date(), 'outside overnight window')
     result = call('bash', OPS/'refresh-shadow-market.sh', '--daily')
     if result.returncode:
         if receipt().exists() and read(receipt())['day'] == now().date().isoformat():

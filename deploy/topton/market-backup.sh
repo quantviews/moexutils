@@ -2,6 +2,7 @@
 # Prepare an encrypted snapshot, then replicate immutable objects to a dedicated NAS folder.
 set -euo pipefail
 source /data/moex/ops/market-env.sh
+test ! -e "$OPS/../transition/pending-shadow.json" || { echo 'Previous shadow delivery unconfirmed' >&2; exit 1; }
 # Opt-in for the shadow instance only. Keep the existing timer and retries.
 if [[ ${1:-run} == run && -f "$OPS/enable-shadow-refresh" ]]; then
     if [[ -f "$OPS/enable-bond-recovery" ]]; then
