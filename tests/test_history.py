@@ -220,3 +220,29 @@ def test_working_saturday_in_calendar_is_repaired(lake_env):
     fake = FakeISS(two_bonds)
     assert history.repair('bonds', session=fake) == 3 and fake.days == [dt.date(2025, 11, 1)]
     assert dt.date(2025, 11, 1) in history.dataset_dates('bonds')
+
+
+def test_retry_transient_size_lag_does_not_replace_verified_value(lake_env, monkeypatch):
+    lake.write('bonds_securities', pl.DataFrame({'SECID': ['A'], 'ISSUESIZE': [40.]}))
+    lake.write('stock_refdata', pl.DataFrame({'secid': ['A'], 'issuesize': [50.], 'date': [dt.date.today()]}))
+    answers = iter([False, True])
+    monkeypatch.setattr(iss, 'security_description', lambda s, session: {'SECID': s, 'ISSUESIZE': '40'})
+    monkeypatch.setattr(history, '_board_confirms_size', lambda *args: next(answers))
+    assert history.refresh_bond_sizes() == 0
+    assert next(answers, None) is None
+    assert lake.query('select ISSUESIZE from lake.bonds_securities').item() == 40
+
+
+def test_recovery_rejects_mixed_failures():
+    from deploy.topton.recheck_bond import failed_bond, recheck
+
+    line = "[WARN] Bond size sources disagree for 1 bonds: ['XX0000000001']"
+    assert failed_bond(line) == 'XX0000000001'
+    for text in ('', line + '\n[WARN] Other', '[ERROR] Failed\n' + line, line.replace('1 bonds', '2 bonds')):
+        with pytest.raises(ValueError):
+            failed_bond(text)
+    for date, days, state, count in [('2024-01-02', ['2024-01-01']*4, 'error', 1),
+                                     ('2024-01-01', ['2024-01-01']*4, 'error', 2),
+                                     ('2999-01-01', ['2999-01-01']*4, 'error', 1)]:
+        with pytest.raises(ValueError, match='closed'):
+            recheck(None, date, {}, dict(enumerate(days)), state, count)

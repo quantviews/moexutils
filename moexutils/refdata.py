@@ -72,6 +72,63 @@ def _last_state() -> pl.DataFrame:
     return lake.query(f"SELECT * FROM lake.{TABLE} QUALIFY row_number() OVER (PARTITION BY secid ORDER BY date DESC) = 1")
 
 
+def _pending_days(start, max_days):
+    last_day = dt.date.today() - dt.timedelta(days=1)
+    done = _processed_until()
+    if done is not None:
+        first = done + dt.timedelta(days=1)
+    else:
+        first = dt.date.fromisoformat(str(start)[:10]) if start is not None else START
+    days = [first + dt.timedelta(days=i) for i in range((last_day - first).days + 1)]
+    return [d for d in days if d.weekday() < 5][:max_days]
+
+
+def restrictions(through, market):
+    if not through or str(through) >= str(market):
+        raise ValueError('Invalid Reference Data cutoff')
+    return dict(status='stale', through=str(through), required=str(market),
+                blocked=['dated_security_parameters', 'bond_size_refresh', 'credit_registry'])
+
+
+def require_coverage(day, as_of=None):
+    """Reject point-in-time calculations beyond the processed reference horizon."""
+    day = dt.date.fromisoformat(str(day)[:10])
+    while day.weekday() >= 5:
+        day -= dt.timedelta(days=1)
+    if day < START:
+        return
+    state = lake.query(f"SELECT date FROM {lake.ref('load_state', as_of)} WHERE name = ?", [TABLE])
+    if state.height != 1 or state['date'][0] is None or state['date'][0] < day:
+        raise ValueError(f"Reference Data unavailable through {day}")
+
+
+def market_update(*, shadow):
+    """Return False only for a confirmed access restriction on a known baseline."""
+    from .refdata_pages import AccessRestricted
+    try:
+        update_refdata()
+    except AccessRestricted:
+        if not shadow or _processed_until() is None:
+            raise
+        logger.warning('[SOURCE] Reference Data restricted; dated parameters and bond size refresh blocked')
+        return False
+    return True
+
+
+def preflight():
+    """Probe missing daily slices before the shadow writer opens a new run."""
+    from .refdata_pages import Capture, retry_invalid
+    days = _pending_days(None, 2000)
+    with iss.make_session() as session:
+        for day in days:
+            # Only a readiness probe. The writer still checks every page and cursor.
+            response = retry_invalid(Capture(session).get, URL, {'date': str(day), 'start': 0})
+            page = response.json()['securities']
+            if not isinstance(page.get('data'), list) or not isinstance(page.get('columns'), list):
+                raise ValueError(f'Reference Data {day}: invalid first page')
+    return len(days)
+
+
 def update_refdata(start=None, max_days: int = 2000, session: Optional[requests.Session] = None,
                    flush_every: int = 20) -> int:
     """
@@ -80,14 +137,7 @@ def update_refdata(start=None, max_days: int = 2000, session: Optional[requests.
     останавливается, записанное сохраняется. Returns: число записанных строк.
     """
     session = session or iss.make_session()
-    last_day = dt.date.today() - dt.timedelta(days=1)
-    done = _processed_until()
-    if done is not None:
-        first = done + dt.timedelta(days=1)
-    else:
-        first = dt.date.fromisoformat(str(start)[:10]) if start is not None else START
-    days = [first + dt.timedelta(days=i) for i in range((last_day - first).days + 1)]
-    days = [d for d in days if d.weekday() < 5][:max_days]
+    days = _pending_days(start, max_days)
     if not days:
         logger.info("[INFO] Параметры бумаг: срезы актуальны")
         return 0
@@ -139,6 +189,7 @@ def _processed_until() -> Optional[dt.date]:
 
 def refdata_at(date, secids=None, as_of: lake.AsOf = None) -> pl.DataFrame:
     """Параметры бумаг на дату (последнее состояние не позже date); secids — код или список."""
+    require_coverage(date, as_of)
     where, params = ["date <= ?"], [dt.date.fromisoformat(str(date)[:10])]
     if secids is not None:
         secids = [secids] if isinstance(secids, str) else list(secids)

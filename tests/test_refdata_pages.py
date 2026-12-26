@@ -116,3 +116,81 @@ def test_unreviewed_or_unstable_response_is_not_accepted(tmp_path,delta,change,d
     with pytest.raises(ValueError):
         refdata_pages.fetch(date.fromisoformat(day),Session(delta,change,day),audit_root=tmp_path)
     assert not list(tmp_path.iterdir())
+
+
+class BadResponse(Response):
+    status_code = 200
+
+    def __init__(self, content):
+        self.content = content
+
+    def json(self):
+        raise ValueError('private response body')
+
+
+@pytest.mark.parametrize('content', [
+    b'only&nbsp;to <a href="/orders">subscribers</a>',
+    'только <a>подписчикам</a>'.encode(),
+    b'<html>The information is available only to subscribers</html>',
+    'Информация доступна только подписчикам'.encode(),
+])
+def test_access_denial_does_not_retry_or_advance_state(monkeypatch, content):
+    from moexutils import refdata
+    from unittest.mock import Mock
+    session = Mock()
+    session.get.return_value = BadResponse(content)
+    monkeypatch.setattr(refdata, '_pending_days', lambda *_: [date(2026, 12, 23)])
+    monkeypatch.setattr(refdata, '_last_state', pl.DataFrame)
+    monkeypatch.setattr(refdata.lake, 'write', lambda *_: pytest.fail('unexpected write'))
+    with pytest.raises(refdata_pages.AccessRestricted, match='subscription required') as err:
+        refdata.update_refdata(session=session)
+    assert 'private' not in str(err.value)
+    assert session.get.call_count == 1
+
+
+def test_transient_html_restarts_whole_day(monkeypatch, tmp_path):
+    session = Session(0)
+    original = session.get
+    offsets = []
+    delays = []
+    monkeypatch.setattr(refdata_pages.time, 'sleep', delays.append)
+
+    def flaky(url, params):
+        offsets.append(params['start'])
+        if len(offsets) == 2:
+            return BadResponse(b'<html>maintenance</html>')
+        return original(url, params)
+
+    session.get = flaky
+    frame = refdata_pages.fetch('2026-11-30', session, audit_root=tmp_path)
+    assert frame.height == 1100
+    assert offsets[:4] == [0, 1000, 0, 1000]
+    assert delays == [2]
+
+
+def test_retry_limit(monkeypatch):
+    from unittest.mock import Mock
+    session = Mock()
+    session.get.return_value = BadResponse(b'')
+    delays = []
+    monkeypatch.setattr(refdata_pages.time, 'sleep', delays.append)
+    with pytest.raises(refdata_pages.InvalidResponse, match='invalid JSON'):
+        refdata_pages.fetch('2026-12-24', session)
+    assert session.get.call_count == 3 and delays == [2, 10]
+
+
+def test_shadow_preflight_retries_missing_days_after_access_returns(monkeypatch):
+    from contextlib import nullcontext
+    from unittest.mock import Mock
+    from moexutils import refdata
+    days = [date(2026, 12, 23), date(2026, 12, 24)]
+    monkeypatch.setattr(refdata, '_pending_days', lambda *_: days)
+    monkeypatch.setattr(refdata.lake, 'write', lambda *_: pytest.fail('unexpected write'))
+    session = Mock()
+    monkeypatch.setattr(refdata.iss, 'make_session', lambda: nullcontext(session))
+    ok = Response({'securities': {'columns': ['secid'], 'data': [['ABC']]}})
+    session.get.side_effect = [ok, BadResponse(b'only to subscribers'), ok, ok]
+    with pytest.raises(refdata_pages.AccessRestricted):
+        refdata.preflight()
+    assert refdata.preflight() == 2
+    assert [c.kwargs['params']['date'] for c in session.get.call_args_list] == [str(d) for d in days]*2
