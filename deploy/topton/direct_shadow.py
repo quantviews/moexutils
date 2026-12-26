@@ -98,7 +98,9 @@ def audit_delivery(job, *, persist=True):
     rows = {r['name']: r for r in json.loads(raw)['records']}
     lake = rows['moex-data']['details']['lake']
     period = rows['moex-data']['last_available_period']
-    expected = native_period(BASE.parent/'mxi-native', dt.date.fromisoformat(day))
+    # A calendar that became available later cannot change a saved acceptance.
+    expected = (None if meta.get('calendar_pending') else
+                native_period(BASE.parent/'mxi-native', dt.date.fromisoformat(day)))
     summary = dict(session=day, receipt=receipt, snapshot=meta['snapshot'], backup=meta['backup'],
                    market_period=period, expected_period=str(expected) if expected else None,
                    market_aligned=expected is not None and period == str(expected)
