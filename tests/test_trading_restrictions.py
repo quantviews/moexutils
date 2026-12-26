@@ -18,5 +18,6 @@ def test_restriction_expires_and_never_masks_resumed_prices(tmp_path):
 def test_pikk_confirmed_history_only():
     assert trading_restriction('PIKK', date(2026, 10, 15), date(2026, 12, 23))
     assert trading_restriction('PIKK', date(2026, 10, 15), date(2026, 12, 24))
-    assert trading_restriction('PIKK', date(2026, 10, 15), date(2026, 12, 25)) is None
+    assert trading_restriction('PIKK', date(2026, 10, 15), date(2026, 12, 25))
+    assert trading_restriction('PIKK', date(2026, 10, 15), date(2026, 12, 28)) is None
     assert trading_restriction('PIKK', date(2026, 12, 23), date(2026, 12, 23)) is None
