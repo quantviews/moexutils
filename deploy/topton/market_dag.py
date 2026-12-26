@@ -29,6 +29,7 @@ def market(period, day):
     ref = read(OPS/'refresh.json')
     require(date.fromisoformat(period) < date.fromisoformat(day))
     require(datetime.fromisoformat(ref['verified_at']).astimezone(MSK).date().isoformat() == day)
+    require(not (OPS.parent/'transition/pending-shadow.json').exists())
     require(not (OPS/'refresh.pending').exists() and ref['status'] in {'ok', 'issues', 'success'})
     require(ref['periods'] == dict.fromkeys(('stocks_adjusted', 'indexes', 'bonds', 'futures'), period))
     require(digest(ref['fingerprint']) and type(ref['snapshot']) is int and ref['snapshot'] > 0)
@@ -41,6 +42,14 @@ def backup(stamp):
     require(doc['version'] == stamp['version'] and doc['fingerprint'] == stamp['fingerprint'])
     require(digest(doc['snapshot']) and datetime.fromisoformat(doc['verified_at']) >=
             datetime.fromisoformat(read(OPS/'refresh.json')['verified_at']))
+    ref = read(OPS/'refresh.json')
+    if ref.get('recovery') and (ref['recovery'].get('automatic') or (OPS/'enable-bond-recovery').exists()
+                                or (OPS/'bond-recovery.json').exists()):
+        try:
+            from .bond_recovery import activation_baseline, verified
+        except ImportError:
+            from bond_recovery import activation_baseline, verified
+        require(activation_baseline(OPS, ref, doc) or verified(read(OPS/'bond-recovery.json'), ref, doc))
     return dict(stamp, backup=doc['snapshot'])
 
 

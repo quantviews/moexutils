@@ -77,7 +77,7 @@ def inputs():
                 backup=published['snapshot'], **calendar_state(today))
 
 
-def audit_delivery(job):
+def audit_delivery(job, *, persist=True):
     """Keep the consumer receipt and per-component diagnostics for each observed release."""
     meta = job['inputs']
     day, = meta['sessions']
@@ -98,7 +98,9 @@ def audit_delivery(job):
     rows = {r['name']: r for r in json.loads(raw)['records']}
     lake = rows['moex-data']['details']['lake']
     period = rows['moex-data']['last_available_period']
-    expected = native_period(BASE.parent/'mxi-native', dt.date.fromisoformat(day))
+    # A calendar that became available later cannot change a saved acceptance.
+    expected = (None if meta.get('calendar_pending') else
+                native_period(BASE.parent/'mxi-native', dt.date.fromisoformat(day)))
     summary = dict(session=day, receipt=receipt, snapshot=meta['snapshot'], backup=meta['backup'],
                    market_period=period, expected_period=str(expected) if expected else None,
                    market_aligned=expected is not None and period == str(expected)
@@ -108,6 +110,8 @@ def audit_delivery(job):
                    components={k: dict(period=r['last_available_period'], state=r['state'],
                                        source=r['details']['availability']['source']) for k, r in rows.items()},
                    production_approved=False)
+    if not persist:
+        return summary
     dest = BASE/'delivery-audits'/day
     dest.mkdir(mode=0o700, parents=True, exist_ok=True)
     path = dest/(digest+'.json')
@@ -117,18 +121,21 @@ def audit_delivery(job):
 
 
 def main():
-    import fcntl
+    if __package__:
+        from . import receipt_recovery as recovery
+    else:
+        import receipt_recovery as recovery
     os.umask(0o077)
-    with (BASE/'direct.lock').open('a') as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        current = inputs()
+    (BASE/'direct.lock').open('a').close()
+    with recovery.locked(BASE):
         pending = BASE/'pending-shadow.json'
         accepted = BASE/'delivered-shadow.json'
         if pending.exists():
-            job = read(pending)
-            if job['inputs'] != current:
-                raise ValueError('Pending release superseded, inspect before retry')
-        elif accepted.exists() and read(accepted)['inputs'] == current:
+            recovery.finish(BASE, automatic=True)
+            print('Previous delivery verified; no publication')
+            return
+        current = inputs()
+        if accepted.exists() and read(accepted)['inputs'] == current:
             audit_delivery(read(accepted))
             print('No changed inputs; no additional publication')
             return
@@ -142,15 +149,12 @@ def main():
                 raise RuntimeError('Source changed during preview')
             name = summary['folder']
             job = dict(inputs=current, folder=name)
-            save(pending, job)
-        result = direct(job['folder'])
-        if [r['session'] for r in result] != job['inputs']['sessions']:
-            raise ValueError('Unexpected session dates')
-        delivery = dict(job, receipts=result, delivered_at=dt.datetime.now(dt.timezone.utc).isoformat())
-        audit_delivery(delivery)
-        save(accepted, delivery)
-        pending.unlink()
-        print('SOYO verified', len(result), 'reused', sum(r['reused'] for r in result))
+            recovery.store(pending, job)
+        _, _, pointer, _ = recovery.source(job)
+        receipt, = direct(job['folder'])
+        recovery.store(BASE/job['folder']/'response.json', dict(job=job, pointer=pointer, receipt=receipt))
+        recovery.finish(BASE, automatic=True)
+        print('SOYO verified', 1, 'reused', int(receipt['reused']))
 
 
 if __name__ == '__main__':

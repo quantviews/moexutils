@@ -43,7 +43,7 @@ def edition(now, calendar, load_dates):
     ref = dag.read(dag.OPS/'refresh.json')
     if datetime.fromisoformat(ref['verified_at']).astimezone(dag.MSK).date() != day:
         return None
-    if (dag.OPS/'refresh.pending').exists():
+    if (dag.OPS/'refresh.pending').exists() or (dag.OPS.parent/'transition/pending-shadow.json').exists():
         return None
     period = ref['periods']['stocks_adjusted']
     stamp = dag.backup(dag.market(period, day.isoformat()))

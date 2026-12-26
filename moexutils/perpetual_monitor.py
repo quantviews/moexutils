@@ -71,11 +71,36 @@ def check_bundle(bundle: perpetual_data.CnyBundle) -> pl.DataFrame:
     return pl.DataFrame(rows, schema=SCHEMA, orient='row')
 
 
+def split_reported_margin(issues: pl.DataFrame, registered: pl.DataFrame):
+    """Only an identical, already persisted margin observation is a repeat."""
+    keys = ['check', 'object', 'detail']
+    prior = registered.filter(
+        (pl.col('check') == 'perpetual_parameter_changed')
+        & pl.col('object').str.ends_with('/INITIALMARGIN')
+        & pl.col('detail').str.contains('; observed=', literal=True)
+        & pl.col('detail').str.contains(r'^[0-9]+(?:\.[0-9]+)? -> [0-9]+(?:\.[0-9]+)?;')
+    ).select(keys).unique()
+    return (issues.join(prior, on=keys, how='anti', maintain_order='left'),
+            issues.join(prior, on=keys, how='semi', maintain_order='left'))
+
+
+def registered_margin():
+    if not {'quality_log', 'update_runs'} <= set(lake.tables()):
+        return pl.DataFrame(schema=SCHEMA)
+    return lake.query("""
+        SELECT DISTINCT q."check", q.object, q.detail
+        FROM lake.quality_log q JOIN lake.update_runs u ON q.run_id=u.run_id AND q.mode=u.mode
+        WHERE u.mode IN ('update', 'recheck') AND u.status='issues' AND u.warnings=0
+          AND q."check"='perpetual_parameter_changed' AND ends_with(q.object, '/INITIALMARGIN')
+    """)
+
+
 def run() -> tuple[Path, pl.DataFrame]:
     root = Path(lake.DATA_ROOT) / 'reports/perpetual-audit'
     compare = comparison_due(root, dt.datetime.now(dt.timezone.utc))
     report = perpetual_audit.export(compare=compare)
     bundle = perpetual_data.read_cny_bundle(report)  # checks hashes and duplicate keys
-    issues = check_bundle(bundle)
+    issues, repeats = split_reported_margin(check_bundle(bundle), registered_margin())
+    repeats.write_parquet(report / 'monitor-already-reported.parquet')
     issues.write_parquet(report / 'monitor-issues.parquet')
     return report, issues
