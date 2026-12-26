@@ -19,6 +19,14 @@ else:
 MSK = timezone(timedelta(hours=3))
 
 
+def reference_notice(record, reference):
+    if not reference or record['name'] not in ('moexutils', 'moex-data', 'moex-analytics'):
+        return
+    record['details']['reference_data'] = reference
+    record['errors'].append('refdata_stale')
+    record['state'] = 'degraded'
+
+
 def validate_private(root):
     require(root.resolve() == root and root.stat().st_mode & 0o077 == 0, 'Unsafe private root')
     manifest = root/'manifest.json'
@@ -142,7 +150,8 @@ def main():
     ops = data.parents[1]/'ops'
     backup = read(ops/'published.json')
     now = datetime.now(MSK)
-    period = market_source(read(ops/'refresh.json'), backup, preview['snapshot'], now)
+    refresh = read(ops/'refresh.json')
+    period = market_source(refresh, backup, preview['snapshot'], now)
     expected = native_period(ops.parent/'mxi-native', now.date())
     for record in doc['records']:
         require(not any(e.startswith('source_unavailable') for e in record['errors']), 'Source missing')
@@ -173,6 +182,7 @@ def main():
             record['input_version'] = sha(private/FILES[4])
             record['details'] = dict(publication_count=len(rows))
             record['artifacts'] = []
+        reference_notice(record, refresh.get('reference'))
     validate_private(private)
     require(receipt == accepted(landing, day), 'Archived decision changed')
     verified_at = cc.now()
