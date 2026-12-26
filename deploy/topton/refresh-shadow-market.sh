@@ -37,6 +37,8 @@ PY
     # A persistent timer can wake up mid-session. Do not mix intraday bars with closes.
     [[ $(date +%H) < 09 ]] || { echo 'Outside overnight window' >&2; exit 1; }
 fi
+# Keep the normal loader and cursor. Only the shadow writer can isolate explicit access denial.
+export MOEX_SHADOW_REFERENCE=1
 run=$(mktemp -d "$OPS/refresh.XXXXXXXX")
 echo "$run"
 export MOEX_SERIES_CAPTURE="$run/series" MOEX_BACKUP_DIR="$run/dumps"
@@ -56,7 +58,15 @@ if [[ -d "$OPS/dividend-reserve" ]]; then
     div_args=(--div-folder "$run/dividends")
 fi
 (set -C; echo "$run" > "$OPS/refresh.pending")
-timeout 2700 python -u update_data.py --no-maintenance "${div_args[@]}" > "$run/update.log" 2>&1
+if timeout 2700 python -u update_data.py --no-maintenance "${div_args[@]}" > "$run/update.log" 2>&1; then
+    :
+else
+    rc=$?
+    if [[ $rc == 1 && ${MOEX_AUTO_BOND:-} == 1 ]]; then
+        PYTHONPATH="$OPS:$PWD" python "$OPS/bond_recovery.py" capture "$run"
+    fi
+    exit "$rc"
+fi
 fi
 python "$MARKET/compare_lake.py" "$run/actual.json"
 python - "$run" "$period" <<'PY'
@@ -80,8 +90,28 @@ with lake.session(read_only=True, initialize_if_missing=False) as con:
 recovery = None
 if sys.argv[2]:
     sys.path.append(str(run.parent))
-    from recheck_bond import recheck
-    recovery = recheck(run, sys.argv[2], actual, dates, status, warnings)
+    import os
+    from recheck_bond import Unconfirmed, recheck
+
+    def validate():
+        if os.environ.get('MOEX_AUTO_BOND') == '1':
+            from bond_recovery import guard, latest_run
+            with lake.session(read_only=True, initialize_if_missing=False) as con:
+                guard(run, actual, dates, latest_run(con))
+                version = con.execute("select max(snapshot_id) from ducklake_snapshots('lake')").fetchone()[0]
+                if version != actual['version']:
+                    raise ValueError('Snapshot changed')
+
+    validate()
+    try:
+        recovery = recheck(run, sys.argv[2], actual, dates, status, warnings)
+        if os.environ.get('MOEX_AUTO_BOND') == '1':
+            recovery['automatic'] = True
+    except Unconfirmed as exc:
+        validate()
+        print(str(exc), file=sys.stderr)
+        raise SystemExit(75)
+    validate()
 elif warnings or status not in ('ok','issues'):
     raise SystemExit('Nightly update failed')
 if (len(set(dates.values())) != 1
@@ -90,6 +120,9 @@ if (len(set(dates.values())) != 1
 doc = dict(snapshot=actual['version'], periods=dates, status='issues' if recovery else status, issues=issues,
            verified_at=datetime.now(timezone.utc).isoformat(),
            fingerprint=hashlib.sha256((run/'actual.json').read_bytes()).hexdigest())
+if ['refdata_stale', 'stock_refdata'] in actual['findings']:
+    from moexutils import refdata
+    doc['reference'] = refdata.restrictions(refdata._processed_until(), dates['indexes'])
 if recovery:
     doc['recovery'] = recovery
 if (run/'dividend-input.json').exists():

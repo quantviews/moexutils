@@ -157,3 +157,42 @@ def test_offline_consumer_reuses_verified_single_release(tmp_path, monkeypatch, 
         accept_shadow.accept([json.dumps([pointer, raw])])
         assert json.loads(capsys.readouterr().out)['reused'] is repeated
     assert len(calls) == 1
+
+
+@pytest.mark.parametrize("session,previous", [
+    ("2026-12-26", "2026-12-25"), ("2026-12-27", "2026-12-25"),
+    ("2026-12-28", "2026-12-25"), ("2027-01-03", "2026-12-30"),
+    ("2027-01-08", "2027-01-06"), ("2027-01-09", "2027-01-08"),
+])
+def test_last_completed_session(tmp_path, session, previous):
+    from datetime import date, timedelta
+    import polars as pl
+    from deploy.topton.session_shadow import native_period
+    from moexutils.mxi_extension import calendar
+
+    day, prior = map(date.fromisoformat, (session, previous))
+    observed = datetime.fromisoformat(session+'T04:00:00+03:00')
+    root = tmp_path/'observations/mxi-20261024/deliveries'
+    def publish(d):
+        target = root/str(d)
+        target.mkdir(parents=True)
+        path = target/'calendar.parquet'
+        pl.DataFrame({'date': calendar(d)}).write_parquet(path)
+        stamp = str(d)+'T09:30:00+03:00'
+        meta = dict(sha256=hashlib.sha256(path.read_bytes()).hexdigest(), available_at=stamp)
+        (target/'pointer.json').write_text(json.dumps(dict(session_date=str(d), available_at=stamp,
+            calendar_complete_through=str(d), calendar=meta)))
+        (target/'status.json').write_text(json.dumps(dict(session_date=str(d), published_ready=True)))
+        return path
+    publish(calendar(prior-timedelta(days=1))[-1])
+    assert native_period(tmp_path, day, observed_at=observed) is None
+    path = publish(prior)
+    assert native_period(tmp_path, day, observed_at=observed) == prior
+    with pytest.raises(ValueError):
+        native_period(tmp_path, day, observed_at=datetime.fromisoformat(previous+'T09:00:00+03:00'))
+    path.write_bytes(b'changed')
+    with pytest.raises(ValueError):
+        native_period(tmp_path, day, observed_at=observed)
+    if day in calendar(day):
+        publish(day)
+        assert native_period(tmp_path, day, observed_at=observed+timedelta(hours=6)) == prior

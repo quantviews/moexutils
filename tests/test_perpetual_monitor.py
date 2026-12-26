@@ -70,3 +70,19 @@ def test_nightly_monitor_reaches_quality_or_error(monkeypatch, tmp_path, failure
         assert 'duplicate history' in str(captured[0][2])
     else:
         assert captured[0][3].equals(findings)
+
+
+def test_margin_observation_identity():
+    from moexutils import quality
+    obj = 'X/RFUD/INITIALMARGIN'
+    old = ('perpetual_parameter_changed', obj, '10 -> 20; observed=t1; not effective date')
+    new = (old[0], obj, old[2].replace('t1', 't2'))
+    gap = ('perpetual_missing_funding', 'X', 'no value')
+    step = (old[0], 'X/RFUD/MINSTEP', old[2])
+    frame = pl.DataFrame([old, new, gap, step], schema=monitor.SCHEMA, orient='row')
+    registered = frame.filter(pl.col('detail') != new[2])
+    active, repeated = monitor.split_reported_margin(frame, registered)
+    assert active.rows() == [new, gap, step]
+    assert repeated.rows() == [old]
+    assert quality.new_issues(active, registered).rows() == [new]
+    assert monitor.split_reported_margin(frame, registered.clear())[0].equals(frame)

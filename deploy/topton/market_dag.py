@@ -29,6 +29,7 @@ def market(period, day):
     ref = read(OPS/'refresh.json')
     require(date.fromisoformat(period) < date.fromisoformat(day))
     require(datetime.fromisoformat(ref['verified_at']).astimezone(MSK).date().isoformat() == day)
+    require(not (OPS.parent/'transition/pending-shadow.json').exists())
     require(not (OPS/'refresh.pending').exists() and ref['status'] in {'ok', 'issues', 'success'})
     require(ref['periods'] == dict.fromkeys(('stocks_adjusted', 'indexes', 'bonds', 'futures'), period))
     require(digest(ref['fingerprint']) and type(ref['snapshot']) is int and ref['snapshot'] > 0)
@@ -41,6 +42,14 @@ def backup(stamp):
     require(doc['version'] == stamp['version'] and doc['fingerprint'] == stamp['fingerprint'])
     require(digest(doc['snapshot']) and datetime.fromisoformat(doc['verified_at']) >=
             datetime.fromisoformat(read(OPS/'refresh.json')['verified_at']))
+    ref = read(OPS/'refresh.json')
+    if ref.get('recovery') and (ref['recovery'].get('automatic') or (OPS/'enable-bond-recovery').exists()
+                                or (OPS/'bond-recovery.json').exists()):
+        try:
+            from .bond_recovery import activation_baseline, verified
+        except ImportError:
+            from bond_recovery import activation_baseline, verified
+        require(activation_baseline(OPS, ref, doc) or verified(read(OPS/'bond-recovery.json'), ref, doc))
     return dict(stamp, backup=doc['snapshot'])
 
 
@@ -79,29 +88,35 @@ def registry(stamp):
     return {k: stamp[k] for k in ('session', 'market', 'review', 'version')}
 
 
-def main(period):
-    import fcntl
-    from prefect import flow, task
+def stages(period, day):
+    from prefect import task
     from prefect.artifacts import create_table_artifact
     from prefect.cache_policies import NO_CACHE
-
-    os.umask(0o077)
-    require(bool(os.getenv('PREFECT_API_URL')) and not (OPS.parent/'market/data/nightly-writer').exists())
-    day = datetime.now(MSK).date().isoformat()
 
     def stage(fn):
         name = 'moex-' + fn.__name__
         return task(fn, name=name, task_run_name=name, cache_policy=NO_CACHE, persist_result=False, retries=0)
 
+    # A failed prerequisite ends the flow without starting a dependent process.
+    prev = stage(market).submit(period, day)
+    for fn in (backup, vector, registry):
+        prev.result()
+        prev = stage(fn).submit(prev)
+    proof = prev.result()
+    create_table_artifact(key='moex-dag-v1', table=[dict(schema=1, **proof)])
+
+
+def main(period):
+    import fcntl
+    from prefect import flow
+
+    os.umask(0o077)
+    require(bool(os.getenv('PREFECT_API_URL')) and not (OPS.parent/'market/data/nightly-writer').exists())
+    day = datetime.now(MSK).date().isoformat()
+
     @flow(name='moex-market-shadow-dag', persist_result=False, retries=0)
     def cycle():
-        # A failed prerequisite ends the flow without starting a dependent process.
-        prev = stage(market).submit(period, day)
-        for fn in (backup, vector, registry):
-            prev.result()
-            prev = stage(fn).submit(prev)
-        proof = prev.result()
-        create_table_artifact(key='moex-dag-v1', table=[dict(schema=1, **proof)])
+        stages(period, day)
 
     with (OPS/'backup.lock').open('r') as lock, (ROOT/'dag.lock').open('a') as exclusive:
         fcntl.flock(exclusive, fcntl.LOCK_EX | fcntl.LOCK_NB)

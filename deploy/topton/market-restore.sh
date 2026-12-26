@@ -14,6 +14,16 @@ case "$1" in
 esac
 id="$2"
 [[ "$id" =~ ^[a-f0-9]{64}$ ]]
+if [[ $# -eq 3 ]]; then
+    [[ "$1" == nas && "$3" =~ ^[a-f0-9]{64}$ ]]
+    exec 8>/data/moex/transition/direct.lock
+    flock -n 8
+    exec 9>"$ops/backup.lock"
+    flock -n 9
+    test ! -e "$ops/refresh.pending"
+    test ! -e /data/moex/transition/pending-shadow.json
+    test ! -e /data/moex/market/data/nightly-writer
+fi
 target=$(mktemp -d /data/moex/proof.XXXXXXXX)
 echo "Isolated proof $target"
 restic -r "$repo" restore "$id" --target "$target" --verify
@@ -45,4 +55,8 @@ SQL
 cd "$target/data/moex/market/finance/moexutils"
 python /data/moex/market/compare_lake.py "$target/actual.json"
 cmp "$target/actual.json" "$stage/expected.json"
+if [[ $# -eq 3 ]]; then
+    [[ "$3" =~ ^[a-f0-9]{64}$ ]]
+    test "$(sha256sum "$target/actual.json" | cut -d' ' -f1)" = "$3"
+fi
 echo "Verified $id"
