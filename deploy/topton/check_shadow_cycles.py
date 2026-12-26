@@ -83,14 +83,87 @@ def accepted_digest(transition, day, sid, backup, receipts, aliases):
     return None
 
 
+def installation(base, receipt):
+    manifest = read(receipt)
+    files = manifest['files']
+    event_files = manifest.get('event_files', {})
+    roots = [(base, files), (Path.home()/'vectorbt-shadow/event-v1', event_files)]
+    for root, mapping in roots:
+        for name, digest in mapping.items():
+            path = root/name
+            if (Path(name).is_absolute() or '..' in Path(name).parts or not path.is_file()
+                    or hashlib.sha256(path.read_bytes()).hexdigest() != digest):
+                return False
+    return bool(files)
+
+
+def recovery_log(run, latest):
+    """Bind the final recheck to the original failed run, including its unchanged QC."""
+    if run.name != 'recheck':
+        raise ValueError('Missing final recheck')
+    original = run.parent
+    prior = read(original/'verified.json')
+    proof = latest['recovery']
+    if (proof['reason'] != 'bond_size' or proof['original_status'] != 'error'
+            or proof != dict(prior['recovery'], previous_snapshot=prior['snapshot'])
+            or not prior['snapshot'] < latest['snapshot']
+            or prior['periods'] != latest['periods'] or prior['issues'] != latest['issues']
+            or prior['status'] != latest['status'] or latest['status'] != 'issues'
+            or not local(proof['checked_at']) <= local(prior['verified_at']) <= local(latest['verified_at'])):
+        raise ValueError('Unrelated recovery')
+    snapshots = []
+    for path, ref in [(original, prior), (run, latest)]:
+        raw = (path/'actual.json').read_bytes()
+        doc = json.loads(raw)
+        if (not (path/'completed').is_file() or hashlib.sha256(raw).hexdigest() != ref['fingerprint']
+                or doc['version'] != ref['snapshot'] or len(doc['findings']) != ref['issues']):
+            raise ValueError('Invalid recovery evidence')
+        snapshots.append(doc)
+    before, after = snapshots
+    changed = {t for t in before['tables'].keys() | after['tables'].keys()
+               if before['tables'].get(t) != after['tables'].get(t)}
+    if (changed != {'update_runs', 'quality_log'} or before['findings'] != after['findings']
+            or before['pins'] != after['pins'] or not set(before['snapshots']) < set(after['snapshots'])):
+        raise ValueError('Market or history changed')
+    raw = (original/'update.log').read_bytes()
+    if hashlib.sha256(raw).hexdigest() != proof['log_sha256']:
+        raise ValueError('Update log changed')
+    if __package__:
+        from .recheck_bond import failed_bond
+    else:
+        from recheck_bond import failed_bond
+    log = raw.decode('utf8')
+    if failed_bond(log) != proof['security']:
+        raise ValueError('Wrong bond')
+    return log
+
+
+def registry_checks(log, recovered):
+    counts = re.findall(r'Bond sizes: [0-9]+ confirmed, ([0-9]+) unresolved', log)
+    options = re.findall(r'Options registry: (.*)', log)
+    if not options or counts != (['1'] if recovered else ['0']):
+        return False
+    saved = re.fullmatch(r'saved (\d+)/(\d+) series, \d+ contract rows', options[-1])
+    if saved:
+        return saved[1] == saved[2]
+    return bool(re.fullmatch(r'0 pending / \d+ relevant series', options[-1]))
+
+
 def check(base, day, period, receipt):
     ops = base/'ops'
     transition = base/'transition'
     latest = read(ops/'refresh.json')
     published = read(ops/'published.json')
     sid = latest['snapshot']
-    logs = [p.parent for p in ops.glob('refresh.*/verified.json') if read(p) == latest]
-    log = (logs[0]/'update.log').read_text(errors='replace') if len(logs) == 1 else ''
+    recovery = bool(latest.get('recovery'))
+    pattern = 'refresh.*/recheck/verified.json' if recovery else 'refresh.*/verified.json'
+    logs = [p.parent for p in ops.glob(pattern) if read(p) == latest]
+    log = ''
+    if len(logs) == 1 and (logs[0]/'completed').is_file():
+        try:
+            log = recovery_log(logs[0], latest) if recovery else (logs[0]/'update.log').read_text()
+        except (ValueError, KeyError, TypeError, OSError, ImportError):
+            log = ''
     receipts, aliases = [], []
     for path in sorted((transition/'delivery-audits'/day).glob('*.json')):
         doc = read(path)
@@ -109,30 +182,37 @@ def check(base, day, period, receipt):
         '--since', '@'+str(int(start.timestamp())), '--until', '@'+str(int(start.timestamp())+14400),
         '-o', 'json'], text=True)
     messages = [json.loads(row)['MESSAGE'] for row in journal.splitlines()]
+    current = local(latest['verified_at']).date() == start.date()
     gates = dict(
         service=sum(m.startswith('Finished ') for m in messages) == 1
                 and not any('Failed' in m for m in messages),
-        installed=all(hashlib.sha256((base/k).read_bytes()).hexdigest() == v
-                      for k, v in read(receipt)['files'].items()),
-        refreshed=len(logs) == 1 and (logs[0]/'completed').exists()
-                  and start <= local(latest['verified_at']) < start + dt.timedelta(hours=4),
-        periods=len(latest['periods']) == 4 and set(latest['periods'].values()) == {period},
-        registries='Bond sizes:' in log and 'Options registry:' in log and '0 unresolved' in log,
-        backup=published['version'] == sid and published['fingerprint'] == latest['fingerprint']
+        installed=installation(base, receipt),
+        refreshed=current and bool(log),
+        on_time=start <= local(latest['verified_at']) < start + dt.timedelta(hours=4),
+        periods=current and len(latest['periods']) == 4 and set(latest['periods'].values()) == {period},
+        registries=current and registry_checks(log, recovery),
+        backup=current and local(published['verified_at']).date() == start.date()
+               and published['version'] == sid and published['fingerprint'] == latest['fingerprint']
                and local(published['verified_at']) >= local(latest['verified_at'])
                and any(json.loads(line).get('snapshot_id') == published['snapshot']
                        for line in (ops/'backup.ndjson').read_text().splitlines()),
         clear=not (ops/'refresh.pending').exists() and not (transition/'pending-shadow.json').exists(),
-        delivery=any(doc['receipt']['sha256'] == digest and doc['market_aligned'] is True
+        delivery=current and any(doc['receipt']['sha256'] == digest and doc['market_aligned'] is True
                      and doc['market_period'] == period for doc in receipts),
-        quality=latest['status'] == 'ok' and latest['issues'] == 0,
+        quality=current and latest['status'] == 'ok' and latest['issues'] == 0,
     )
+    technical = all(ok for name, ok in gates.items() if name != 'quality')
     return dict(day=day, snapshot=sid, backup=published['snapshot'], issues=latest['issues'],
+                technical_ok=technical, quality_status=latest['status'] if current else 'no_current_release',
+                snapshot_day=local(latest['verified_at']).date().isoformat(),
+                recovery_verified=recovery and gates['refreshed'] and gates['registries'],
                 gates=gates, accepted=all(gates.values()), receipts=[r['receipt']['sha256'] for r in receipts],
                 delivery_sha256=digest, production_approved=False)
 
 
 if __name__ == '__main__':
-    result = check(Path('/data/moex'), sys.argv[1], sys.argv[2], Path(sys.argv[3]))
+    base = Path('/data/moex')
+    manifest = Path(sys.argv[3]) if len(sys.argv) > 3 else base/'ops/nightly-installation.json'
+    result = check(base, sys.argv[1], sys.argv[2], manifest)
     print(json.dumps(result, indent=2))
     sys.exit(0 if result['accepted'] else 1)
