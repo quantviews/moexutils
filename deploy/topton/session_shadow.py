@@ -180,6 +180,11 @@ def main():
         if name == 'futures-analytics':
             record['errors'].append('archived_decision_only')
             record['state'] = 'degraded'
+        if name == 'vectorbt':
+            from event_vector import release
+            vector = release(preview['snapshot'], period, now)
+            if vector:
+                record.update(vector)
         if name == 'vectorbt' and record['last_available_period'] != str(period):
             record['errors'].append('revalidation_period_mismatch')
             record['state'] = 'degraded'

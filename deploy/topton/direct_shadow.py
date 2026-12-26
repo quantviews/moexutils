@@ -73,7 +73,13 @@ def inputs():
     period = market_source(read(BASE.parent/'ops/refresh.json'), published, sid, now)
     if period >= today:
         raise ValueError('Expected a completed trading day')
-    return dict(version=version, sessions=[str(today)], decision_day=str(decision), snapshot=sid,
+    if __package__:
+        from .event_vector import release
+    else:
+        from event_vector import release
+    vector = release(sid, period, now)
+    fingerprint = {'vector_sha256': vector['details']['report_sha256']} if vector else {}
+    return dict(**fingerprint, version=version, sessions=[str(today)], decision_day=str(decision), snapshot=sid,
                 backup=published['snapshot'], **calendar_state(today))
 
 
