@@ -147,6 +147,12 @@ def portfolio_dates(workspace, checked_at, verified_at):
                 telegram_checked=local(checked_at))
 
 
+def portfolio_notes(dates):
+    labels = {'broker_positions': 'Позиции Т-Банка', 'statements': 'Выписки',
+              'telegram_checked': 'Проверка Telegram'}
+    return [f"{label} — {dates[key] or 'нет подтверждения'}" for key, label in labels.items()]
+
+
 def main():
     from moexutils import control_center as cc
     from moexutils.finance_trials import run_job
@@ -212,6 +218,8 @@ def main():
                                      preview_sent=False,
                                      source_dates=portfolio_dates(read(private/FILES[1]),
                                                                   selected['checked_at'], now))
+            details = record['details']
+            details['review_notes'] = portfolio_notes(details['source_dates'])
             record['artifacts'] = []
         if name == 'research-program-2027':
             rows = record['details']['publications']

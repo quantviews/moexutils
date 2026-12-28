@@ -28,7 +28,7 @@ def test_approval_scope():
 
 
 def test_portfolio_coverage_is_not_the_latest_observation():
-    from deploy.topton.session_shadow import portfolio_dates
+    from deploy.topton.session_shadow import portfolio_dates, portfolio_notes
 
     now = datetime(2026, 12, 28, tzinfo=timezone.utc)
     old = '2026-11-14T23:59:59+03:00'
@@ -38,5 +38,7 @@ def test_portfolio_coverage_is_not_the_latest_observation():
     dates = portfolio_dates(workspace, '2026-12-26T22:00:00Z', now)
     assert dates == dict(oldest='2026-11-14', statements='2026-11-14', newest='2026-12-25',
                          broker_positions='2026-12-25', telegram_checked='2026-12-27')
+    assert portfolio_notes(dates) == ['Позиции Т-Банка — 2026-12-25', 'Выписки — 2026-11-14',
+                                      'Проверка Telegram — 2026-12-27']
     with pytest.raises(ValueError):
         portfolio_dates(workspace, '2026-12-29T00:00:00Z', now)
