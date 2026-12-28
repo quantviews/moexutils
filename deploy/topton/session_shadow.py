@@ -131,6 +131,22 @@ def native_period(base, today, *, observed_at=None):
     return dates[-2] if anchor == today else anchor
 
 
+def portfolio_dates(workspace, checked_at, verified_at):
+    # The joint coverage date remains the oldest input. Publish dates only.
+    def local(value):
+        stamp = datetime.fromisoformat(value)
+        if stamp.tzinfo is None or stamp > verified_at:
+            raise ValueError('Unverified portfolio timestamp')
+        return stamp.astimezone(MSK).date().isoformat()
+
+    live = [local(item['as_of']) for item in workspace['positions']
+            if item.get('broker') == 'tbank' and item.get('as_of')]
+    manual = [local(item['as_of']) for item in workspace['statement_imports']]
+    return dict(oldest=local(workspace['as_of_min']), newest=local(workspace['as_of_max']),
+                broker_positions=min(live, default=None), statements=min(manual, default=None),
+                telegram_checked=local(checked_at))
+
+
 def main():
     from moexutils import control_center as cc
     from moexutils.finance_trials import run_job
@@ -193,7 +209,9 @@ def main():
                 record['errors'].append('portfolio_period_mismatch')
                 record['state'] = 'degraded'
             record['details'] = dict(preview_date=preview['market_date'], preview_snapshot=preview['snapshot'],
-                                     preview_sent=False)
+                                     preview_sent=False,
+                                     source_dates=portfolio_dates(read(private/FILES[1]),
+                                                                  selected['checked_at'], now))
             record['artifacts'] = []
         if name == 'research-program-2027':
             rows = record['details']['publications']
