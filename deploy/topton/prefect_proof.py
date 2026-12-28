@@ -42,17 +42,25 @@ def check_release(root, digest):
     pointer = read(directory/'latest.json')
     if pointer['result_ref'] != 'result-'+digest+'.json':
         raise ValueError('Changed event')
-    emitted, sha, audit = verify(pointer, (directory/pointer['result_ref']).read_bytes())
+    raw = (directory/pointer['result_ref']).read_bytes()
+    emitted, sha, audit = verify(pointer, raw)
+    market, = (r for r in json.loads(raw)['records'] if r['name'] == 'moex-data')
+    lake = market['details']['lake']
+    period = market['last_available_period']
+    lagging = [d['table'] for d in lake['datasets'] if not d.get('last') or d['last'] < period]
     proof = read(root/'delivery-audits'/day/(digest+'.json'))
     received = datetime.fromisoformat(receipt['received_at'])
     if (emitted != day or sha != digest or audit['snapshot'] != receipt['snapshot']
             or receipt['snapshot'] != job['inputs']['snapshot'] or proof['receipt'] != receipt
+            or proof['snapshot'] != receipt['snapshot'] or proof['market_period'] != period
+            or proof['qc'] != lake['latest_quality']['status'] or proof['lagging'] != lagging
+            or proof['market_aligned'] is not (proof['expected_period'] == period)
             or proof['session'] != day or proof['production_approved'] is not False
             or not datetime.fromisoformat(pointer['generated_at']) <= received <= datetime.now(timezone.utc)):
         raise ValueError('Unconfirmed receipt')
     return dict(schema=1, release=digest, projects=6, scope='shadow', session=day,
                 market=date.fromisoformat(proof['market_period']).isoformat(),
-                aligned=proof['market_aligned'] is True, review=proof['qc'] != 'ok' or bool(proof['lagging']))
+                aligned=proof['market_aligned'] is True, review=not proof['market_aligned'] or proof['qc'] != 'ok' or bool(lagging))
 
 
 def consume(root, state, execute):

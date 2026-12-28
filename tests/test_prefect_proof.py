@@ -43,10 +43,12 @@ def test_evidence(tmp_path, monkeypatch):
     folder.mkdir(parents=True)
     ref = 'result-'+digest+'.json'
     (folder/'latest.json').write_text(json.dumps(dict(result_ref=ref, generated_at='2026-01-12T00:00:00Z')))
-    (folder/ref).write_text('private')
+    lake = dict(latest_quality=dict(status='issues'), datasets=[])
+    market = dict(name='moex-data', last_available_period='2026-01-09', details=dict(lake=lake))
+    (folder/ref).write_text(json.dumps(dict(records=[market], confidential='private')))
     target = tmp_path/'delivery-audits'/day/(digest+'.json')
     target.parent.mkdir(parents=True)
-    audit = dict(session=day, receipt=receipt, production_approved=False, market_aligned=True,
+    audit = dict(session=day, receipt=receipt, snapshot='v1', expected_period='2026-01-09', production_approved=False, market_aligned=True,
                  market_period='2026-01-09', qc='issues', lagging=[])
     target.write_text(json.dumps(audit))
     monkeypatch.setattr(proof, 'verify', lambda *_: (day, digest, {'snapshot':'v1'}))
@@ -55,3 +57,8 @@ def test_evidence(tmp_path, monkeypatch):
     target.write_text(json.dumps(dict(audit, production_approved=True)))
     with pytest.raises(ValueError, match='Unconfirmed'):
         proof.check_release(tmp_path, digest)
+    for change in (dict(snapshot='v2'), dict(qc='ok'), dict(lagging=['stocks']),
+                   dict(market_period='2026-01-08'), dict(market_aligned=False)):
+        target.write_text(json.dumps(dict(audit, **change)))
+        with pytest.raises(ValueError, match='Unconfirmed'):
+            proof.check_release(tmp_path, digest)
