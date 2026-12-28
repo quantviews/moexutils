@@ -77,6 +77,8 @@ def annotate(doc, private, receipt, verified_at):
             source = 'shadow_market'
             times = dict(snapshot_at=d['lake']['snapshot_at'], qc_at=d['lake']['latest_quality']['checked_at'])
         elif name == 'vectorbt':
+            if d.get('report_sha256'):
+                source = 'verified_event_revalidation'
             times = dict(calculated_at=d['revalidation']['calculated_at'])
         elif name == 'futures-analytics':
             source = 'archived_decision'
