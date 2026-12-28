@@ -35,6 +35,16 @@ def test_verified_event(tmp_path):
         release(12, '1999-01-01', now, tmp_path)
     with pytest.raises(ValueError):
         release(12, day, now.replace(year=2000), tmp_path)
+    for invalid in ['ducklake:12:sha256:abcd', 'ducklake:12:sha256:' + 'z' * 64]:
+        row['input_version'] = run['version'] = invalid
+        bad = json.dumps(row).encode()
+        report.write_bytes(bad)
+        path = receipts / f'{day}-12.json'
+        path.write_text(json.dumps(dict(archive=key, sha256=digest(bad))))
+        with pytest.raises(ValueError, match='Inconsistent'):
+            release(12, day, now, tmp_path)
+    report.write_bytes(raw)
+    path.write_text(json.dumps(dict(archive=key, sha256=digest(raw))))
     (dest / 'targets.json').write_bytes(b'changed')
     with pytest.raises(ValueError, match='result checksum'):
         release(12, day, now, tmp_path)

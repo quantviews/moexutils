@@ -31,11 +31,13 @@ def release(snapshot, period, now, root=None):
     details = row['details']
     run = details['revalidation']
     source = run['source']
-    if not (run['archive'] == key and source['snapshot'] == snapshot
+    if not (re.fullmatch(r'ducklake:[0-9]+:sha256:[a-f0-9]{64}', run['version'])
+            and run['archive'] == key and source['snapshot'] == snapshot
             and source['quotes'] == run['data_end'] == row['last_available_period'] == str(period)
             and run['version'] == row['input_version']
             and run['version'].startswith(f'ducklake:{snapshot}:sha256:')
-            and datetime.fromisoformat(run['calculated_at']) <= now
+            and datetime.fromisoformat(row['last_attempt']['started_at'])
+            <= datetime.fromisoformat(run['calculated_at']) <= now
             and datetime.fromisoformat(row['observed_at']) <= now
             and details['orders_sent'] is False
             and len(run['strategies']) == len(details['strategies']) == 8
