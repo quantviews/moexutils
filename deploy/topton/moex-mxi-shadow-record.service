@@ -1,0 +1,12 @@
+[Unit]
+Description=Validate and record a local MXI shadow decision only
+
+[Service]
+Type=oneshot
+WorkingDirectory=/data/moex/transition/mxi-forward-shadow-v1
+ExecStart=/data/moex/transition/env/bin/python -B /data/moex/transition/mxi_shadow_record.py --shadow
+Environment=OPENBLAS_NUM_THREADS=2 POLARS_MAX_THREADS=4 PYTHONDONTWRITEBYTECODE=1
+UMask=0077
+NoNewPrivileges=yes
+RestrictAddressFamilies=AF_UNIX
+TimeoutStartSec=150

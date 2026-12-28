@@ -1,0 +1,12 @@
+[Unit]
+Description=Prospective MXI shadow only, no missed runs
+
+[Timer]
+OnCalendar=Mon..Fri 2026-12-29..31 10:00:02 Europe/Moscow
+OnCalendar=Mon..Fri 2027-01-* 10:00:02 Europe/Moscow
+OnCalendar=Mon..Fri 2027-02-01..26 10:00:02 Europe/Moscow
+Persistent=false
+AccuracySec=1s
+
+[Install]
+WantedBy=timers.target
