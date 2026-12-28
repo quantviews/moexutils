@@ -280,12 +280,16 @@ def refresh_bond_sizes(session: Optional[requests.Session] = None) -> int:
     session = session or iss.make_session()
     confirmed, unresolved = [], []
     for secid, expected, previous in candidates.iter_rows():
-        card = iss.security_description(secid, session=session)
-        if card.get('SECID', secid) != secid or not card.get('ISSUESIZE'):
-            unresolved.append(secid)
-            continue
-        size = float(card['ISSUESIZE'])
-        if not (0 < size < float('inf')) or (size != expected and not _board_confirms_size(secid, size, session)):
+        # ISS can switch the reference and the live boards at different times.
+        # Retry only divergent cards once. Never accept a size on a single vote.
+        for _ in range(2):
+            card = iss.security_description(secid, session=session)
+            if card.get('SECID', secid) != secid or not card.get('ISSUESIZE'):
+                continue
+            size = float(card['ISSUESIZE'])
+            if 0 < size < float('inf') and (size == expected or _board_confirms_size(secid, size, session)):
+                break
+        else:
             unresolved.append(secid)
             continue
         if size != expected:

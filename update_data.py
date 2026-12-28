@@ -120,6 +120,7 @@ def main(
     """Прогон обновления; Returns: код выхода (1 — сбой хотя бы одного шага)."""
     run_id = dt.datetime.now()
     warnings: list[str] = []
+    reference_blocked = False
     issues = None
     perpetual_issues = pl.DataFrame(schema=quality.ISSUE_SCHEMA)
     print(f"Данные: {lake.DATA_ROOT}"
@@ -257,8 +258,13 @@ def main(
         print("=== 1g. RUONIA, КБД, денежные потоки облигаций, параметры бумаг ===")
         if _lake_tables(warnings) is not None:
             def update_reference_data():
-                refdata.update_refdata()
-                if do_bonds:
+                nonlocal reference_blocked
+                shadow = (os.environ.get('MOEX_SHADOW_REFERENCE') == '1'
+                          and os.environ.get('MOEX_NO_NOTIFY') == '1' and do_check
+                          and str(lake.DATA_ROOT) == '/data/moex/market/data'
+                          and os.environ.get('MOEX_PG_HOST') == '/data/moex/market/socket')
+                reference_blocked = not refdata.market_update(shadow=shadow)
+                if do_bonds and not reference_blocked:
                     history.refresh_bond_sizes()
 
             for title, step in (("RUONIA", rates.update_ruonia),
@@ -312,6 +318,9 @@ def main(
             issues = quality.data_quality_report(days=check_days, div_folder=div_folder,
                                                  div_days=check_div_days, check_iss=check_iss)
             issues = pl.concat([issues, perpetual_issues])
+            if reference_blocked and not issues.filter(
+                    (pl.col('check') == 'refdata_stale') & (pl.col('object') == refdata.TABLE)).height:
+                raise ValueError('Missing reference freshness evidence')
             for check, obj, detail in issues.head(60).iter_rows():
                 print(f"  [{check}] {obj}: {detail}")
             if issues.height > 60:

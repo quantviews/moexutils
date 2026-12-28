@@ -1,0 +1,18 @@
+[Unit]
+Description=Queue the closed MOEX shadow edition on the TOPTON Prefect worker
+After=moex-tunnel.service moex-market-postgres.service
+StartLimitIntervalSec=30min
+StartLimitBurst=5
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/vectorbt-shadow/event-v1
+ExecStart=/bin/bash event-ready.sh
+TimeoutStartSec=90
+Restart=on-failure
+RestartSec=90s
+UMask=0077
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=default.target

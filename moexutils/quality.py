@@ -386,6 +386,10 @@ def new_issues(issues: pl.DataFrame, previous: Optional[pl.DataFrame]) -> pl.Dat
     """
     if previous is None or issues.is_empty():
         return issues
+    # The monitor already de-duplicates persisted margin events by exact observation.
+    # A new observation for the same contract must still reach the operator.
+    previous = previous.filter(~((pl.col('check') == 'perpetual_parameter_changed')
+                                 & pl.col('object').str.ends_with('/INITIALMARGIN')).fill_null(False))
     return issues.join(previous.select('check', 'object').unique(), on=['check', 'object'], how='anti')
 
 

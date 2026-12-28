@@ -166,3 +166,17 @@ class TestMainNotifications:
         toasts, _ = env
         assert self.run() == 0 and toasts == []
         assert self.run(notify_on=False) == 0
+
+def test_only_registered_margin_observations_are_repeats(lake_env):
+    from moexutils import perpetual_monitor as monitor
+
+    row = ('perpetual_parameter_changed', 'X/RFUD/INITIALMARGIN', '10 -> 20; observed=t1; not effective date')
+    issues = issues_frame([row])
+    start = dt.datetime(2026, 12, 21, 4)
+    assert monitor.registered_margin().is_empty()
+    quality.record_run(start, 'update', ['failure'], issues, 1)
+    assert monitor.registered_margin().is_empty()
+    quality.record_run(start + dt.timedelta(hours=1), 'recheck', [], issues, 0)
+    assert monitor.registered_margin().rows() == [row]
+    bad = issues_frame([(row[0], row[1], '10 -> None; observed=t2; not effective date')])
+    assert monitor.split_reported_margin(bad, bad)[0].height == 1

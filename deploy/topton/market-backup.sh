@@ -2,8 +2,21 @@
 # Prepare an encrypted snapshot, then replicate immutable objects to a dedicated NAS folder.
 set -euo pipefail
 source /data/moex/ops/market-env.sh
+test ! -e "$OPS/../transition/pending-shadow.json" || { echo 'Previous shadow delivery unconfirmed' >&2; exit 1; }
 # Opt-in for the shadow instance only. Keep the existing timer and retries.
 if [[ ${1:-run} == run && -f "$OPS/enable-shadow-refresh" ]]; then
+    if [[ -f "$OPS/enable-bond-recovery" ]]; then
+        export PATH="/data/moex/transition/env/bin:$PATH" PYTHONPATH="$OPS:$PWD"
+        export MOEX_AUTO_BOND=1 PYTHONDONTWRITEBYTECODE=1 OPENBLAS_NUM_THREADS=2 POLARS_MAX_THREADS=4
+        exec python "$OPS/bond_recovery.py"
+    fi
+    if [[ -s "$OPS/bond-recovery.json" ]]; then
+        python - "$OPS/bond-recovery.json" <<'PY'
+import json, sys
+if json.load(open(sys.argv[1]))['status'] != 'backup_verified':
+    raise SystemExit('Inspect interrupted recovery before reverting to daily refresh')
+PY
+    fi
     bash "$OPS/refresh-shadow-market.sh" --daily
 fi
 exec 9>"$OPS/backup.lock"
