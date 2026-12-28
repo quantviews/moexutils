@@ -7,7 +7,8 @@ from zoneinfo import ZoneInfo
 
 def assess(workspace, period, checked):
     dates = {'tbank': [], 'vtb': []}
-    statements = []
+    statements = 0
+    accounts = set()
     for key in ('positions', 'statement_imports'):
         for row in workspace[key]:
             stamp = datetime.fromisoformat(row['as_of'])
@@ -16,15 +17,18 @@ def assess(workspace, period, checked):
             day = stamp.astimezone(ZoneInfo('Europe/Moscow')).date().isoformat()
             dates.setdefault(row['broker'], []).append(day)
             if key == 'statement_imports' and row['broker'] == 'vtb':
-                statements.append(day)
+                statements += 1
+                account = row.get('account_key')
+                if isinstance(account, str) and account.strip():
+                    accounts.add(account.strip())
     result = {}
     for broker, days in dates.items():
         current = bool(days) and set(days) == {period}
         if broker == 'vtb':
-            current = current and len(statements) == 3 and set(statements) == {period}
+            current = current and statements == len(accounts) == 3
         result[broker] = dict(oldest=min(days, default=None), newest=max(days, default=None),
                               matches_market_date=current)
-    return dict(period=period, sources=result, vtb_statements=len(statements),
+    return dict(period=period, sources=result, vtb_statements=statements,
                 all_sources_aligned=all(r['matches_market_date'] for r in result.values()))
 
 
