@@ -1,5 +1,6 @@
 """Windows process worker for the SOYO loopback server. No scheduled runs."""
 import argparse
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -109,6 +110,32 @@ def submit():
         print(run.id, flush=True)
 
 
+def project_environment(config):
+    """Project paths are local worker configuration, never flow parameters."""
+    if not config.is_file():
+        return {}
+    roots = json.loads(config.read_bytes())
+    allowed = {'finance': 'MOEX_FINANCE_ROOT', 'moex-analytics': 'MOEX_ANALYTICS_ROOT',
+               'futures-analytics': 'FUTURES_ANALYTICS_ROOT'}
+    if not isinstance(roots, dict):
+        raise ValueError('Invalid project roots file')
+    result = {}
+    for project, path in roots.items():
+        if project not in allowed or not isinstance(path, str) or not Path(path).is_absolute():
+            raise ValueError('Invalid per-project root')
+        folder = Path(path)
+        if project == 'finance':
+            for name in ('moexutils', 'vectorbt', 'dividends'):
+                target = (folder / name).resolve(strict=True)
+                if not target.is_dir() or any(p.casefold() in ('yandex.disk', 'yandexdisk', 'yandex disk')
+                                              for p in target.parts):
+                    raise ValueError('Expected independent local finance inputs')
+        elif folder.name != project:
+            raise ValueError('Invalid per-project root')
+        result[allowed[project]] = path
+    return result
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('action', choices=['worker', 'submit'])
@@ -117,13 +144,7 @@ def main():
     os.environ.update(PREFECT_API_URL=API, PREFECT_HOME=str(BASE/'prefect'),
                       PREFECT_SERVER_EPHEMERAL_ENABLED='false', PYTHONUTF8='1',
                       PREFECT_SERVER_ANALYTICS_ENABLED='false', NO_PROXY='localhost,127.0.0.1')
-    roots = BASE / 'project-roots.json'
-    if roots.is_file():
-        import json
-        for project, path in json.loads(roots.read_bytes()).items():
-            if project not in ('moex-analytics', 'futures-analytics') or not Path(path).is_absolute() or Path(path).name != project:
-                raise ValueError('Invalid per-project root')
-            os.environ[project.upper().replace('-', '_') + '_ROOT'] = path
+    os.environ.update(project_environment(BASE / 'project-roots.json'))
     if args.action == 'worker':
         supervise()
     else:
