@@ -117,6 +117,13 @@ def main():
     os.environ.update(PREFECT_API_URL=API, PREFECT_HOME=str(BASE/'prefect'),
                       PREFECT_SERVER_EPHEMERAL_ENABLED='false', PYTHONUTF8='1',
                       PREFECT_SERVER_ANALYTICS_ENABLED='false', NO_PROXY='localhost,127.0.0.1')
+    roots = BASE / 'project-roots.json'
+    if roots.is_file():
+        import json
+        for project, path in json.loads(roots.read_bytes()).items():
+            if project not in ('moex-analytics', 'futures-analytics') or not Path(path).is_absolute() or Path(path).name != project:
+                raise ValueError('Invalid per-project root')
+            os.environ[project.upper().replace('-', '_') + '_ROOT'] = path
     if args.action == 'worker':
         supervise()
     else:

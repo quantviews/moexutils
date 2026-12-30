@@ -16,12 +16,12 @@ def markers():
     finance = Path(os.environ.get("MOEX_FINANCE_ROOT", ROOT.parent))
     portfolio = Path(os.environ.get("MOEX_PORTFOLIO_ROOT", "F:/data/rl/portfolio"))
     research = Path(os.environ.get("MOEX_RESEARCH_ROOT", "F:/Dropbox/marcel/research-program-2027"))
-    futures = finance/"futures-analytics/outputs"
+    futures = Path(os.environ.get("FUTURES_ANALYTICS_ROOT", finance/"futures-analytics"))/"outputs"
     return {
         finance/"moexutils/logs": "update.log",
         finance/"vectorbt/outputs/snapshots": "*/manifest.json",
         futures/"mxi-forward-v1/events": "*.json",
-        futures/"mxi-paper-v1/intents": "*.json",
+        futures/"mxi-paper-v2": "**/*.json",
         data/"reports/mxi-forward-input": "status.json",
         data/"observations/mxi-20261024/deliveries": "*/status.json",
         portfolio/"workspace": "refresh-status.json",
@@ -73,13 +73,17 @@ def observe(root, pattern, signal):
     while True:
         try:
             # FILE_LIST_DIRECTORY, share read/write/delete, directory semantics.
-            handle = win32file.CreateFile(str(root), 1, 7, None, 3, 0x02000000, None)
+            watch = root if root.is_dir() else root.parent
+            handle = win32file.CreateFile(str(watch), 1, 7, None, 3, 0x02000000, None)
             try:
                 while True:
                     changes = win32file.ReadDirectoryChangesW(handle, 32768, "/" in pattern, 0x19)
-                    if not changes or any(action in (1, 3, 5) and Path(name).match(pattern)
+                    if not changes or watch != root or any(action in (1, 2, 3, 4, 5) and
+                                          (Path(name).match(pattern) or (pattern == "**/*.json" and name.endswith(".json")))
                                           for action, name in changes):
                         signal.set()
+                    if watch != root and root.is_dir():
+                        break
             finally:
                 handle.Close()
         except (OSError, pywintypes.error):

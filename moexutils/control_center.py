@@ -232,6 +232,57 @@ def mxi_path(data_root, name):
     return path
 
 
+def paper_observation(futures_root, calendar, input_session, at):
+    """Report only confirmed observations. v1 is an unrelated archive."""
+    root = futures_root / 'outputs/mxi-paper-v2'
+    result = dict(version=2, session=None, status='unconfirmed', orders_sent=None,
+                  reason='paper_unverified', first_session=None, missing_session=None,
+                  unrecorded_sessions=[])
+    try:
+        def day(value):
+            if datetime.strptime(value, '%Y-%m-%d').date().isoformat() != value:
+                raise ValueError('Invalid day')
+            return value
+        policy = read(futures_root/'configs/mxi-paper-v2-start.json')
+        after = day(policy['after_session'])
+        result['unrecorded_sessions'] = [day(d) for d in policy['unrecorded_sessions']]
+        current = at.astimezone(MSK)
+        today = current.date().isoformat()
+        latest = day(input_session)
+        if not calendar or latest not in calendar or latest > today:
+            return result
+        dates = sorted(d for d in calendar if after < d <= latest)
+        anchor = root/'start.json'
+        if not anchor.exists():
+            if any(any((root / k).glob('*.json')) for k in ('days', 'intents', 'targets')):
+                return result
+            if dates and (dates[0] < today or current.strftime('%H:%M') >= '10:05'):
+                return dict(result, status='blocked', reason='missing_intent', missing_session=dates[0])
+            return dict(result, status='pending_start', reason='awaiting_verified_session')
+        first = day(read(anchor)['first_session'])
+        if not dates or first != dates[0]:
+            return result
+        result['first_session'] = first
+        for d in dates:
+            path = root/'intents'/f'{d}.json'
+            if not path.exists():
+                if d == today and current.strftime('%H:%M') < '10:05':
+                    return dict(result, status='pending', reason='awaiting_intent')
+                return dict(result, status='blocked', reason='missing_intent', missing_session=d)
+            entry = read(path)
+            if entry['session'] != d or entry.get('orders_sent') is not False:
+                return result
+            status = entry['status']
+            if status not in ('target_ready', 'blocked', 'blocked_no_signal'):
+                return result
+            if d != dates[-1] and not (root/'days'/f'{d}.json').is_file():
+                return dict(result, status='blocked', reason='missing_valuation', missing_session=d)
+        return dict(result, session=dates[-1], status=status, orders_sent=False,
+                    reason=None if status == 'target_ready' else 'paper_blocked')
+    except (ValueError, KeyError, TypeError, OSError, AttributeError):
+        return result
+
+
 def mxi_details(data_root, futures_root):
     folder = data_root/'reports/mxi-forward-input'
     pointer, status = read(folder/'latest.json'), read(folder/'status.json')
@@ -243,8 +294,6 @@ def mxi_details(data_root, futures_root):
     event = read(files[-1]) if files else {}
     successful = [read(p) for p in files]
     successful = [d for d in successful if d.get('status') == 'signal_recorded']
-    intents = sorted((futures_root/'outputs/mxi-paper-v1/intents').glob('*.json'))
-    intent = read(intents[-1]) if intents else {}
     deliveries = data_root/'observations/mxi-20261024/deliveries'
     blocked = []
     import polars as pl
@@ -260,7 +309,7 @@ def mxi_details(data_root, futures_root):
                 delivery={k: status.get(k) for k in ('session_date', 'checked_at', 'status', 'published_ready', 'reason')},
                 signal={k: event.get(k) for k in ('recorded_at', 'status', 'orders_sent', 'reason')},
                 last_signal_success=successful[-1].get('recorded_at') if successful else None,
-                paper={k: intent.get(k) for k in ('session', 'status', 'orders_sent', 'reason')},
+                paper=paper_observation(futures_root, calendar_dates, pointer['session_date'], datetime.now(MSK)),
                 blocked_deliveries=blocked, limitations=['Blocked dates include non-sessions; not all are missed trading decisions'])
 
 
@@ -324,6 +373,8 @@ def collect(inventory_root, finance_root, research_root, data_root, portfolio_ro
     for name in PROJECTS:
         p = by_name[name][0]
         root = data_root if name == 'moex-data' else research_root if name == 'research-program-2027' else finance_root/name
+        if name in ('futures-analytics', 'moex-analytics') and os.name == 'nt':
+            root = Path(os.environ.get(name.upper().replace('-', '_') + '_ROOT', root))
         record = dict(project_id=p['id'], name=name, purpose=p.get('purpose'), observed_at=now(), state='unknown',
             code=git_state(root), last_attempt=None, last_success=None, input_version=None,
             last_available_period=None, quality=dict(status='unknown', findings=[]),
@@ -411,7 +462,7 @@ def collect(inventory_root, finance_root, research_root, data_root, portfolio_ro
                 record['missing_periods'] = dict(status='confirmed_session_blocked_deliveries',
                     dates=[b['session_date'] for b in d['blocked_deliveries'] if b['confirmed_session']])
                 record['quality'] = dict(status='verified' if all(d['checksums'].values()) else 'failed', findings=[])
-                record['state'] = 'degraded' if (d['paper']['status'] == 'blocked'
+                record['state'] = 'degraded' if (d['paper']['status'] != 'target_ready' or bool(record['errors'])
                     or d['signal']['status'] not in ('signal_recorded', 'already_recorded')
                     or not all(d['checksums'].values())) else 'ok'
             elif name == 'moex-analytics':
