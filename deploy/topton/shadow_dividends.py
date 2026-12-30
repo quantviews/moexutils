@@ -2,6 +2,7 @@
 import csv
 import hashlib
 import json
+import os
 import re
 import shutil
 import sys
@@ -107,7 +108,13 @@ def build(root, finance, run):
                 f.write("\n")
             csv.writer(f).writerow([day, "", "", str(value)])
     receipt = {**review, "files": {p.name: sha(p) for p in output.glob("*.csv")}}
-    (run / "dividend-input.json").write_text(json.dumps(receipt, sort_keys=True))
+    path = run / "dividend-input.json"
+    path.write_text(json.dumps(receipt, sort_keys=True))
+    if ledger := os.environ.get("MOEX_SHADOW_DIVIDEND_LEDGER"):
+        from datetime import datetime, timezone
+        from moexutils.dividend_vintages import record
+
+        record(Path(ledger), path.read_bytes(), sha(path), datetime.now(timezone.utc).isoformat())
 
 
 if __name__ == "__main__":
