@@ -59,8 +59,8 @@ def run_job(job, finance, data, out):
         execute(project, 'scripts/revalidate.py', '--replay-archive', digest)
         result = dict(archive=digest, version=candidate['input_version'])
     elif job == 'mxi-report':
-        project = finance/'futures-analytics'
-        if not any((project/'outputs/mxi-targets-v1').glob('*.json')):
+        project = Path(os.environ.get('FUTURES_ANALYTICS_ROOT', finance/'futures-analytics'))
+        if not any((project/'outputs/mxi-paper-v2/targets').glob('*.json')):
             raise RuntimeError('Missing MXI journal')
         execute(project, 'scripts/build_mxi_today.py', '--output', str(out/'mxi.html'))
         result = dict(bytes=(out/'mxi.html').stat().st_size)
@@ -76,7 +76,7 @@ def run_job(job, finance, data, out):
                                                        encoding='utf8')
             shutil.copyfile(portfolio/'workspace/workspace.json', root/'workspace/workspace.json')
             shutil.copyfile(portfolio/telegram.get('archive', 'research/telegram.json'), root/'research/telegram.json')
-            execute(finance/'moex-analytics', '-c',
+            execute(Path(os.environ.get('MOEX_ANALYTICS_ROOT', finance/'moex-analytics')), '-c',
                     'import sys; from moex_analytics.portfolio_watch import run; run(sys.argv[1], deliver=False)', folder)
             report = json.loads((root/'research/portfolio-watch/latest.json').read_bytes())
             if report['sent'] or report['mode'] != 'preview' or not report['market_date']:
