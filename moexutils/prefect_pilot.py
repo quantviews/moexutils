@@ -54,14 +54,16 @@ def main():
 def compare(trial):
     from moexutils.prefect_flows import operational_export
     from prefect.client.orchestration import get_client
-    subprocess.run([sys.executable, '-m', 'moexutils.control_center', '--output', str(trial/'direct')],
+    finance = os.environ.get('MOEX_FINANCE_ROOT') or str(Path(__file__).resolve().parents[2])
+    subprocess.run([sys.executable, '-m', 'moexutils.control_center', '--finance-root', finance,
+                    '--output', str(trial/'direct')],
                    check=True, timeout=600)
     reference, expected = evidence(trial/'direct')
     runs = []
     for index in (1, 2):
         folder = trial / f'flow-{index}'
         state = operational_export(str(folder), 'F:/Dropbox/marcel/infrastructure/inventory',
-                                   'F:/Yandex.Disk/FINANCE', 'F:/Dropbox/marcel/research-program-2027',
+                                   finance, 'F:/Dropbox/marcel/research-program-2027',
                                    'F:/moex-data', 'F:/data/rl/portfolio', return_state=True)
         state.result()
         with get_client(sync_client=True) as client:
