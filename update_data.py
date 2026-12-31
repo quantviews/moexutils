@@ -63,6 +63,9 @@ def _update_dataset(dataset: str, title: str, warnings: list) -> None:
     try:
         history.update(dataset)
         history.repair(dataset)
+        if dataset == 'indexes_all':
+            from moexutils.index_coverage import check_recent
+            check_recent()
     except Exception as e:
         _warn(warnings, f"{title}: не удалось обновить — {e}")
 
