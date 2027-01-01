@@ -11,6 +11,8 @@ from __future__ import annotations
 
 from typing import Optional
 import logging
+import os
+from pathlib import Path
 import ssl
 import sys
 
@@ -59,7 +61,14 @@ class _IssSession(requests.Session):
 
     def request(self, method, url, **kwargs):
         kwargs.setdefault('timeout', self._timeout)
-        return super().request(method, url, **kwargs)
+        root = os.environ.get("MOEX_ISS_RECEIPTS")
+        if not root or method.upper() != "GET" or kwargs.get("stream") or self.stream:
+            return super().request(method, url, **kwargs)
+        from . import iss_receipts
+        started = iss_receipts.now()
+        response = super().request(method, url, **kwargs)
+        response.moex_receipt = iss_receipts.capture(Path(root), response, started)
+        return response
 
 
 def make_session() -> requests.Session:
